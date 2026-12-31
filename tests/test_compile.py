@@ -2867,6 +2867,39 @@ class TestBatchGroupKey:
 
 class TestPrecompileBatchParallel:
     @pytest.mark.parametrize(
+        ("group_sizes", "jobs", "expected_sizes"),
+        [
+            ([128] * 40, 80, [64] * 80),
+            ([64] * 79, 80, [32, 32] + [64] * 78),
+            ([640], 80, [8] * 80),
+        ],
+    )
+    def test_chunk_sizing_uses_total_pool_demand(
+        self, tmp_path: Path, group_sizes: list[int], jobs: int, expected_sizes: list[int]
+    ) -> None:
+        from rebrew.compiler.compile import _plan_batch_chunks
+
+        groups = {}
+        for group_index, size in enumerate(group_sizes):
+            key = ("fixture", f"-DGROUP={group_index}", tmp_path)
+            groups[key] = [SimpleNamespace(filepath=f"unit{index:04}.c") for index in range(size)]
+            # Multiple bindings from one TU must stay together.
+            groups[key].insert(1, SimpleNamespace(filepath="unit0000.c"))
+
+        chunks = _plan_batch_chunks(groups, max_workers=jobs)
+
+        assert (
+            sorted(len({entry.filepath for entry in chunk}) for *_, chunk in chunks)
+            == expected_sizes
+        )
+        observed = {key: [] for key in groups}
+        for compiler, flags, folder, chunk in chunks:
+            if chunk[0].filepath == "unit0000.c":
+                assert chunk[1].filepath == "unit0000.c"
+            observed[compiler, flags, folder].extend(chunk)
+        assert observed == groups
+
+    @pytest.mark.parametrize(
         ("jobs", "workers", "sizes"),
         [(None, 2, [16, 16]), (1, 1, [32]), (4, 4, [8, 8, 8, 8]), (80, 4, [8, 8, 8, 8])],
     )

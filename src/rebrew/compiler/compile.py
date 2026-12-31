@@ -59,6 +59,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal
 lazy import hashlib
+lazy import heapq
 lazy import json
 lazy import logging
 lazy import math
@@ -4123,8 +4124,8 @@ def precompile_batch(
         # publish into its own root, and a peer run may be extracting).
         cleanup_batch_obj_dirs()
     max_workers = max(1, jobs if jobs is not None else (getattr(cfg, "default_jobs", 4) or 4))
-    batch_chunks: list[tuple[str, str, Path, list[Any]]] = []
-    for (tc, gf, sd), ms in batchable.items():
+    batch_chunks = _plan_batch_chunks(batchable, max_workers=max_workers)
+    for _, _, sd, _ in batch_chunks:
         if sd not in header_children_by_dir:
             try:
                 children: list[Path] = []
@@ -4140,8 +4141,6 @@ def precompile_batch(
                 header_children_by_dir[sd] = children
             except OSError as exc:
                 header_children_by_dir[sd] = exc
-        for chunk in _chunk_batch_members(ms, max_workers=max_workers):
-            batch_chunks.append((tc, gf, sd, chunk))
     batch_jobs = max(1, min(max_workers, len(batch_chunks)))
     session_ctx: Any
     if getattr(cfg, "execution_backend", "") == "unshare":
@@ -4179,35 +4178,56 @@ def precompile_batch(
     return out
 
 
-#: Max unique source files per ``compile_batch_objs`` chunk: keeps large
-#: same-directory projects (e.g. 2,295 files in one dir) parallelized across
-#: all workers while amortizing ``wibo``/``CL.EXE`` + ``unshare --serve``
-#: startup to <0.05 ms/TU.
+#: Bounds on unique source files per compile. Keep a batch large enough
+#: to amortize tool startup when splitting a workload that cannot fill the pool.
 _BATCH_CHUNK_MAX = 64
+_BATCH_CHUNK_MIN_SPLIT = 8
 
 
-def _chunk_batch_members(
-    members: list[Any], *, max_workers: int, max_chunk: int = _BATCH_CHUNK_MAX
-) -> list[list[Any]]:
-    """Split *members* into balanced chunks of unique source files (keeping same-file entries together)."""
-    by_file: dict[str, list[Any]] = {}
-    for entry in members:
-        by_file.setdefault(str(getattr(entry, "filepath", "")), []).append(entry)
-    file_groups = list(by_file.values())
-    n_files = len(file_groups)
-    if n_files <= 1:
-        return [members]
-    if n_files <= max_chunk:
-        if max_workers <= 1 or n_files < 16:
-            return [members]
-        chunk_size = max(8, -(-n_files // max_workers))
-    else:
-        chunk_size = min(max_chunk, max(8, -(-n_files // max_workers)))
-    slices = [file_groups[i : i + chunk_size] for i in range(0, n_files, chunk_size)]
-    # Avoid a 1-file tail chunk (which _compile_group skips via len(staged) < 2).
-    if len(slices) >= 2 and len(slices[-1]) == 1 and len(slices[-2]) >= 3:
-        slices[-1].insert(0, slices[-2].pop())
-    return [[entry for group in sl for entry in group] for sl in slices]
+def _plan_batch_chunks(
+    groups: Mapping[tuple[str, str, Path], list[Any]], *, max_workers: int
+) -> list[tuple[str, str, Path, list[Any]]]:
+    """Split only enough of the largest batches to fill the shared worker pool."""
+    group_keys = list(groups)
+    chunks: dict[tuple[int, int], list[list[Any]]] = {}
+    for index, members in enumerate(groups.values()):
+        by_file: dict[str, list[Any]] = {}
+        for entry in members:
+            by_file.setdefault(str(getattr(entry, "filepath", "")), []).append(entry)
+        files = list(by_file.values())
+        if len(files) < 2:
+            continue
+        slices = [files[i : i + _BATCH_CHUNK_MAX] for i in range(0, len(files), _BATCH_CHUNK_MAX)]
+        # Keep a final singleton in the batch by borrowing from its predecessor.
+        if len(slices) > 1 and len(slices[-1]) == 1:
+            slices[-1].insert(0, slices[-2].pop())
+        offset = 0
+        for chunk in slices:
+            chunks[index, offset] = chunk
+            offset += len(chunk)
+
+    if len(chunks) < max_workers:
+        # Largest first; ties follow group and source order.
+        candidates = [
+            (-len(chunk), *key)
+            for key, chunk in chunks.items()
+            if len(chunk) >= 2 * _BATCH_CHUNK_MIN_SPLIT
+        ]
+        heapq.heapify(candidates)
+        while candidates and len(chunks) < max_workers:
+            negative_size, index, offset = heapq.heappop(candidates)
+            chunk = chunks[index, offset]
+            middle = (1 - negative_size) // 2
+            right_offset = offset + middle
+            for part_offset, part in ((offset, chunk[:middle]), (right_offset, chunk[middle:])):
+                chunks[index, part_offset] = part
+                if len(part) >= 2 * _BATCH_CHUNK_MIN_SPLIT:
+                    heapq.heappush(candidates, (-len(part), index, part_offset))
+
+    return [
+        (*group_keys[index], [entry for entries in chunks[index, offset] for entry in entries])
+        for index, offset in sorted(chunks)
+    ]
 
 
 def _batch_group_key(toolchain: str, cflags: str | list[str]) -> tuple[str, str]:

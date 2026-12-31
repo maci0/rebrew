@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fix:** Size verification compile batches against the full worker pool demand to avoid redundant compiler launches.
+
 - **Fix:** `verify --jobs` controls batch precompilation as well as function verification.
 
 - **Added:** Offer eligible private staged MSVC work to a local Gust coordinator while preserving Rebrew’s unshare fallback.
