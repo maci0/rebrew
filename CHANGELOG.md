@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Fix:** `verify --jobs` controls batch precompilation as well as function verification.
+
 - **Added:** Offer eligible private staged MSVC work to a local Gust coordinator while preserving Rebrew’s unshare fallback.
 
 ## [6.195.0] - 2026-12-29

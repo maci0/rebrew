@@ -2866,6 +2866,69 @@ class TestBatchGroupKey:
 
 
 class TestPrecompileBatchParallel:
+    @pytest.mark.parametrize(
+        ("jobs", "workers", "sizes"),
+        [(None, 2, [16, 16]), (1, 1, [32]), (4, 4, [8, 8, 8, 8]), (80, 4, [8, 8, 8, 8])],
+    )
+    def test_explicit_jobs_controls_chunks_and_pool(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        jobs: int | None,
+        workers: int,
+        sizes: list[int],
+    ) -> None:
+        from rebrew.compiler import compile as compiler
+
+        rev = tmp_path / "src"
+        rev.mkdir()
+        entries = []
+        for index in range(32):
+            name = f"unit{index:02}.c"
+            (rev / name).write_text(f"int value_{index};\n")
+            entries.append(SimpleNamespace(filepath=name, toolchain="", cflags="-O2", module=""))
+
+        actual_sizes: list[int] = []
+        actual_workers: list[int] = []
+        original_pool = compiler.interruptible_pool
+
+        def pool(count: int) -> Any:
+            actual_workers.append(count)
+            return original_pool(count)
+
+        def batch(
+            _spec: Any,
+            sources: list[str],
+            _flags: list[str],
+            workdir: Path,
+            _mounts: list[tuple[str, str]],
+            _timeout: int,
+            image_id: str | None = None,
+        ) -> tuple[dict[str, str], str]:
+            del image_id
+            actual_sizes.append(len(sources))
+            objects = {}
+            for source in sources:
+                obj = workdir / (Path(source).stem + ".o")
+                obj.write_bytes(b"fixture object")
+                objects[source] = str(obj)
+            return objects, ""
+
+        monkeypatch.setattr(compiler, "interruptible_pool", pool)
+        monkeypatch.setattr(compiler, "compile_batch_objs", batch)
+        _patch_posix_batch_toolchain(monkeypatch, keep_cflags=True)
+        cfg = _batch_cfg(tmp_path, rev, default_jobs=2)
+        lasting: list[Path] = []
+        try:
+            keywords = {} if jobs is None else {"jobs": jobs}
+            out = compiler.precompile_batch(cfg, entries, lasting=lasting, **keywords)
+            assert set(out) == {id(entry) for entry in entries}
+            assert sorted(actual_sizes) == sizes
+            assert actual_workers == [workers]
+            assert cfg.default_jobs == 2
+        finally:
+            compiler.cleanup_batch_obj_dirs(only=lasting)
+
     def test_banded_groups_match_serial_and_run_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

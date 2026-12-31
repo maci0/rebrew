@@ -3549,6 +3549,7 @@ def precompile_batch(
     cfg: ProjectConfig,
     entries: list[Any],
     *,
+    jobs: int | None = None,
     cache: CacheBackend | None = None,
     context: CompileContext | None = None,
     lasting: list[Path] | None = None,
@@ -3563,6 +3564,8 @@ def precompile_batch(
     backend, exotic arg styles, groups of one) are absent; their callers
     compile individually as before.  Never raises (batch is an
     optimization): failures return what succeeded, the rest fall back.
+
+    *jobs* controls chunking and pool size. When omitted, use the project default.
 
     Published ``.obj`` paths live under a lasting temp dir (not the staged
     source tree).  A caller that passes *lasting* gets that dir appended, so
@@ -4078,7 +4081,7 @@ def precompile_batch(
         # Drain the busy queue (never lasting roots: this run is about to
         # publish into its own root, and a peer run may be extracting).
         cleanup_batch_obj_dirs()
-    max_workers = max(1, getattr(cfg, "default_jobs", 4) or 4)
+    max_workers = max(1, jobs if jobs is not None else (getattr(cfg, "default_jobs", 4) or 4))
     batch_chunks: list[tuple[str, str, Path, list[Any]]] = []
     for (tc, gf, sd), ms in batchable.items():
         if sd not in header_children_by_dir:
