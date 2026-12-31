@@ -50,11 +50,26 @@ SHA-256 digest, which Rebrew checks before publishing results in its staging
 directory.
 
 Version 2 adds `project_inputs`, a mapping of relative header paths to
-base64 data. It admits same-path mounts only for a user-owned, private
-scratch project at the reserved `/var/tmp/gust-rebrew-project` path. Run both
-the baseline and offloaded comparison from that same path. The worker
-binds a private copy of just the proven header closure there. Compiler
-arguments keep their original spelling and contain no other host path.
+base64 data. For an ordinary checkout, opt in to the fixed guest path in
+`rebrew-project.toml`.
+
+```toml
+[compiler]
+execution_backend = "unshare"
+gust_guest_root = true
+```
+
+Rebrew maps eligible same-path project mounts and absolute project include
+flags to `/var/tmp/gust-rebrew-project` before choosing local or remote
+execution. The local fallback uses the same fixed paths and private
+`/work` cwd. Ineligible mounts or flags keep their original behavior.
+The opt-in has a distinct compiler-object and verification cache identity.
+A private scratch checkout already at the fixed guest path can still use
+the existing version 2 route without the opt-in.
+
+The worker binds a private copy of just the proven header closure at the
+fixed path. The transport contains relative input names and guest arguments.
+An action that contains its host project path in input bytes stays local.
 The closure uses `scan_include_closure` in MSVC mode with the final
 include order and the exact SDK from the prepared image. SDK files stay
 in the image. Only text headers under `src/` or `references/` can be sent.

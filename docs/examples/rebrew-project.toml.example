@@ -175,6 +175,8 @@ source_ext = ".c"
 # Local container backends: docker and podman. Experimental: unshare, edera, sbx.
 # If omitted, use REBREW_CONTAINER_RUNTIME, normally docker.
 # execution_backend = "docker"
+# Give eligible staged MSVC compiles the same guest include paths with plain Rebrew and Gust.
+# gust_guest_root = false
 # unshare, edera, and sbx conflict with a nonempty effective recompile_url.
 # unshare requires unprivileged Linux x86_64, rootless overlayfs, cc/pkg-config/json-c
 # and an admitted 32-bit MSVC/Wine image. See docs/TOOLCHAIN.md for cleanup/limits.

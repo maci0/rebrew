@@ -3099,11 +3099,15 @@ def test_registry_import_caches_flattened_image(
 class TestGustWorkerNamespace:
     @pytest.mark.parametrize("version", [1, 2])
     def test_prepared_synthetic_image_preserves_partial_objects(
-        self, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, version: int
+        self,
+        tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory,
+        monkeypatch: pytest.MonkeyPatch,
+        version: int,
     ) -> None:
         import sys
 
-        from rebrew.compiler.gust import PROJECT_ROOT, frame, output_record
+        from rebrew.compiler.gust import PROJECT_ROOT, frame, map_project_mounts, output_record
 
         rootfs = _native_rootfs(tmp_path_factory, tmp_path)
         cache = _native_cache(tmp_path_factory, tmp_path / "cache")
@@ -3175,3 +3179,40 @@ int main(int argc, char **argv) {
             "stderr": "fixture diagnostic",
             "outputs": {"a.obj": output_record(b"fixture object")},
         }
+
+        if version == 2:
+            project = tmp_path / "ordinary-host-checkout"
+            (project / "src").mkdir(parents=True)
+            (project / "src/canary.h").write_bytes(b"X")
+            work = tmp_path / "local-stage"
+            work.mkdir()
+            for name in ("a.c", "b.c"):
+                (work / name).write_bytes(b"int a;")
+            mapped = map_project_mounts(
+                project, [f"/I{project}/src"], [(str(project), str(project))]
+            )
+            assert mapped is not None
+            flags, mounts = mapped
+            monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+            monkeypatch.setenv("REBREW_RUNNER", "wine")
+            monkeypatch.delenv("GUST_REBREW_SOCKET", raising=False)
+            with unshare.warm_session_scope(workers=1):
+                plain = run_toolchain(
+                    spec,
+                    ["/c", "a.c", "b.c", *flags],
+                    workdir=work,
+                    timeout=20,
+                    mounts=mounts,
+                    image_id=_IMAGE_ID,
+                    execution_backend="unshare",
+                    gust_project_root=project,
+                )
+            remote = json.loads(result.stdout)
+            assert (plain.returncode, plain.stdout, plain.stderr, plain.image_id) == (
+                remote["exit_code"],
+                remote["stdout"],
+                remote["stderr"],
+                remote["image"],
+            )
+            assert {"a.obj": output_record((work / "a.obj").read_bytes())} == remote["outputs"]
+            assert not (work / "b.obj").exists()

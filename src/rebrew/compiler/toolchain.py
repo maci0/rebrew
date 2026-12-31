@@ -2488,7 +2488,9 @@ def _prepare_workdir(run: _ToolchainRun) -> None:
 
 
 def _run_unshare_compiler(
-    run: _ToolchainRun, gust_files: tuple[tuple[str, ...], tuple[str, ...]] | None = None
+    run: _ToolchainRun,
+    gust_files: tuple[tuple[str, ...], tuple[str, ...]] | None = None,
+    gust_project_root: Path | None = None,
 ) -> RunResult:
     from rebrew.compiler.unshare import UnshareError, run_unshare
 
@@ -2524,7 +2526,10 @@ def _run_unshare_compiler(
                 sdk = None
                 if run.mounts and spec.image is not None:
                     sdk = project_sdk(
-                        run.mounts, env.get("INCLUDE", ""), prepared_rootfs(spec.image, admitted)
+                        run.mounts,
+                        env.get("INCLUDE", ""),
+                        prepared_rootfs(spec.image, admitted),
+                        gust_project_root,
                     )
                 if run.mounts and sdk is None:
                     logging.getLogger(__name__).debug(
@@ -2542,6 +2547,7 @@ def _run_unshare_compiler(
                         outputs=outputs,
                         epoch=env.get("SOURCE_DATE_EPOCH"),
                         sdk=sdk,
+                        project_root=gust_project_root,
                     )
                     if remote is not None:
                         return RunResult(*remote, backend="unshare", image_id=admitted)
@@ -2557,6 +2563,9 @@ def _run_unshare_compiler(
             tool_exe = "BCC32.EXE" if spec.family == "borland" else "CL.EXE"
             entrypoint = "/usr/local/bin/wibo"
             args = [(PurePosixPath(spec.tool_root) / tool_exe).as_posix(), *run.args]
+        namespace_options: dict[str, Any] = (
+            {"private_work": True} if gust_project_root is not None else {}
+        )
         result = run_unshare(
             admitted,
             args,
@@ -2567,6 +2576,7 @@ def _run_unshare_compiler(
             timeout=run.timeout,
             project_cwd=run.project_cwd,
             session=run.session,
+            **namespace_options,
         )
     except (UnshareError, ConfigError, OSError) as exc:
         raise ToolchainError(str(exc), kind="invocation", name=spec.name) from exc
@@ -2809,6 +2819,7 @@ def run_toolchain(
     session: list[str] | None = None,
     project_root: str | Path | None = None,
     gust_files: tuple[tuple[str, ...], tuple[str, ...]] | None = None,
+    gust_project_root: Path | None = None,
 ) -> RunResult:
     """Invoke a toolchain's compiler on the local backend.
 
@@ -2867,6 +2878,7 @@ def run_toolchain(
         project_root: Project root used to resolve relative ``host_path``
             entries in native toolchain overlays.
         gust_files: Declared staged source and object names for a compile-only Gust offer.
+        gust_project_root: Local root behind the fixed guest mount for this compile.
 
     Raises:
         ToolchainError: withdrawn profile (``kind="validation"``), bad
@@ -2900,7 +2912,7 @@ def run_toolchain(
     if execution_backend == "host":
         return _run_host_compiler(run)
     if execution_backend == "unshare":
-        return _run_unshare_compiler(run, gust_files)
+        return _run_unshare_compiler(run, gust_files, gust_project_root)
     if spec.image is not None:
         return _run_container_compiler(run)
     backend = container_backend(execution_backend)

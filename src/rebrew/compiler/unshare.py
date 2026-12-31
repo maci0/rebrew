@@ -1072,6 +1072,7 @@ def run_unshare(
     timeout: int,
     project_cwd: Path | None = None,
     session: list[str] | None = None,
+    private_work: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run one compiler in disposable namespaces; never fall back to Docker.
 
@@ -1082,7 +1083,7 @@ def run_unshare(
     image, session, project root, mounts and environment; with no server
     answering it runs in a fresh sandbox, as without *session*. Inside
     :func:`warm_session_scope`, compatible runs transparently reuse an
-    in-process warm sandbox pool.
+    in-process warm sandbox pool. Private-work actions keep the fresh /work cwd.
     """
     if not _admitted(image_id):
         raise UnshareError("experimental runner requires an admitted immutable image id")
@@ -1100,7 +1101,7 @@ def run_unshare(
         )
         request = _SessionRequest(key, entrypoint, tuple(args), str(project_cwd.resolve()), timeout)
         result = _run_in_session(address, request)
-    if result is None and (pool := _WARM_SESSION_POOL.get()) is not None:
+    if result is None and not private_work and (pool := _WARM_SESSION_POOL.get()) is not None:
         result = _try_run_in_warm_pool(
             pool,
             image_id,

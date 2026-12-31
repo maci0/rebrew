@@ -119,6 +119,18 @@ def _forced_header(arg: str) -> str | None:
     return name
 
 
+def _plain_flag(arg: str) -> bool:
+    return (
+        re.fullmatch(
+            r"/(?:c|nologo|w|W[0-4X]|O[012adgistwxy]|Ob[012]|G[3-7dfryFsZ]|Gs[0-9]+|"
+            r"M[DLT]d?|J|Za|Ze|Zp[124816]+|TC|TP|X|D[A-Za-z_][A-Za-z0-9_]*(?:=[A-Za-z0-9_+-]+)?|"
+            r"U[A-Za-z_][A-Za-z0-9_]*)",
+            arg,
+        )
+        is not None
+    )
+
+
 def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
     """Validate the action and decode private work and project files."""
     required = {"version", "profile", "image", "runner", "argv", "timeout_ms", "inputs", "outputs"}
@@ -187,12 +199,7 @@ def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
             object_name = arg[3:]
         elif version == 2 and (_include_dir(arg) is not None or _forced_header(arg) is not None):
             continue
-        elif not re.fullmatch(
-            r"/(?:c|nologo|w|W[0-4X]|O[012adgistwxy]|Ob[012]|G[3-7dfryFsZ]|Gs[0-9]+|"
-            r"M[DLT]d?|J|Za|Ze|Zp[124816]+|TC|TP|X|D[A-Za-z_][A-Za-z0-9_]*(?:=[A-Za-z0-9_+-]+)?|"
-            r"U[A-Za-z_][A-Za-z0-9_]*)",
-            arg,
-        ):
+        elif not _plain_flag(arg):
             raise GustDecline("argument outside the compile-only subset")
     named_responses = {arg[1:] for arg in argv if arg.startswith("@")}
     if (
@@ -291,27 +298,86 @@ def _accept(action: dict[str, Any], reply: Any, workdir: Path) -> tuple[int, str
     return code, stdout, stderr
 
 
+def _project_directory(path: Path, root: Path) -> bool:
+    if not path.is_relative_to(root) or path.resolve() != path or not path.is_dir():
+        return False
+    return path == root or _project_path(path.relative_to(root).as_posix())
+
+
+def map_project_mounts(
+    root: Path, flags: list[str], mounts: list[tuple[str, str]]
+) -> tuple[list[str], list[tuple[str, str]]] | None:
+    """Map a canonical project tree and its include argv to the fixed guest root."""
+    try:
+        if (str(root), str(root)) not in mounts or not _project_directory(root, root):
+            return None
+        if any(host != guest or not _project_directory(Path(host), root) for host, guest in mounts):
+            return None
+        mapped: list[str] = []
+        args = iter(flags)
+        for arg in args:
+            prefix = next((option for option in ("/FI", "/I", "-I") if arg.startswith(option)), "")
+            if not prefix:
+                if arg in ("/D", "/U"):
+                    operand = next(args, "")
+                    if not _plain_flag(arg + operand):
+                        return None
+                    mapped.extend((arg, operand))
+                elif _plain_flag(arg):
+                    mapped.append(arg)
+                else:
+                    return None
+                continue
+            split = arg == prefix
+            operand = next(args, "") if split else arg[len(prefix) :]
+            if not operand:
+                return None
+            if Path(operand).is_absolute():
+                path = Path(operand)
+                if prefix == "/FI" or not _project_directory(path, root):
+                    return None
+                suffix = path.relative_to(root).as_posix()
+                if suffix != "." and not _project_path(suffix):
+                    return None
+                operand = PROJECT_ROOT if suffix == "." else f"{PROJECT_ROOT}/{suffix}"
+            elif operand != "." and not _project_path(operand):
+                return None
+            if split:
+                mapped.extend((prefix, operand))
+            else:
+                mapped.append(prefix + operand)
+        return mapped, [(str(root), PROJECT_ROOT)]
+    except OSError, ValueError, RuntimeError:
+        return None
+
+
 def project_sdk(
     mounts: list[tuple[str, str]],
     include: str,
     image_root: Path | None,
+    project_root: Path | None = None,
 ) -> Path | None:
-    """Admit only a private local scratch root and its exact image SDK."""
-    root = Path(PROJECT_ROOT)
-    if image_root is None or (PROJECT_ROOT, PROJECT_ROOT) not in mounts:
+    """Admit the opted-in mapping or the legacy private scratch root."""
+    root = project_root or Path(PROJECT_ROOT)
+    if image_root is None:
         return None
     try:
-        info = root.stat()
-        if (
-            root.resolve() != root
-            or not stat.S_ISDIR(info.st_mode)
-            or info.st_uid != os.getuid()
-            or info.st_mode & 0o077
-        ):
-            return None
-        for host, guest in mounts:
-            path = Path(host)
-            if host != guest or not path.is_relative_to(root) or path.resolve() != path:
+        if project_root is not None:
+            if mounts != [(str(root), PROJECT_ROOT)] or not _project_directory(root, root):
+                return None
+        else:
+            info = root.stat()
+            if (
+                (PROJECT_ROOT, PROJECT_ROOT) not in mounts
+                or root.resolve() != root
+                or not stat.S_ISDIR(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_mode & 0o077
+                or any(
+                    host != guest or not _project_directory(Path(host), root)
+                    for host, guest in mounts
+                )
+            ):
                 return None
         if not include.startswith("Z:\\") or ";" in include:
             return None
@@ -319,7 +385,7 @@ def project_sdk(
         if sdk.resolve() != sdk or not sdk.is_dir() or not sdk.is_relative_to(image_root):
             return None
         return sdk
-    except OSError:
+    except OSError, RuntimeError:
         return None
 
 
@@ -333,15 +399,18 @@ def project_include_dirs(argv: list[str], files: dict[str, bytes]) -> tuple[str,
 
 
 def _project_closure(
-    work: Path, argv: list[str], files: dict[str, bytes], sdk: Path
+    work: Path, argv: list[str], files: dict[str, bytes], sdk: Path, root: Path
 ) -> dict[str, bytes]:
     from rebrew.compiler.cache import scan_include_closure
 
-    root = Path(PROJECT_ROOT)
     args = _normalized_args(_expanded_args(argv, files))
     forced = [f'#include "{name}"\n' for arg in args if (name := _forced_header(arg)) is not None]
     dirs = [
-        str(Path(directory) if directory.startswith("/") else work / directory)
+        str(
+            root / Path(directory).relative_to(PROJECT_ROOT)
+            if directory.startswith("/")
+            else work / directory
+        )
         for arg in args
         if (directory := _include_dir(arg)) is not None
     ]
@@ -426,6 +495,7 @@ def try_compile(
     outputs: tuple[str, ...],
     epoch: str | None,
     sdk: Path | None = None,
+    project_root: Path | None = None,
 ) -> tuple[int, str, str] | None:
     """Offer an eligible private staging directory to the local coordinator."""
     address = os.environ.get("GUST_REBREW_SOCKET", "")
@@ -462,7 +532,16 @@ def try_compile(
         if epoch is not None:
             action["source_date_epoch"] = epoch
         if sdk is not None:
-            headers = _project_closure(workdir, argv, files, sdk)
+            root = project_root or Path(PROJECT_ROOT)
+            headers = _project_closure(workdir, argv, files, sdk, root)
+            if project_root is not None:
+                native = os.fsencode(root).lower()
+                windows = native.replace(b"/", b"\\")
+                if any(
+                    native in data.lower() or windows in data.lower()
+                    for data in (*files.values(), *headers.values())
+                ):
+                    raise GustDecline("input contains the host project path")
             if total + sum(map(len, headers.values())) > MAX_FRAME * 3 // 4:
                 return None
             action["version"] = 2
@@ -478,7 +557,11 @@ def try_compile(
             read_regular(workdir / name) != data for name, data in snapshot.items()
         ):
             raise GustDecline("staged source changed")
-        if sdk is not None and _project_closure(workdir, argv, files, sdk) != header_snapshot:
+        if (
+            sdk is not None
+            and _project_closure(workdir, argv, files, sdk, project_root or Path(PROJECT_ROOT))
+            != header_snapshot
+        ):
             raise GustDecline("project closure changed")
         result = _accept(action, reply, workdir)
         if result is None:

@@ -234,3 +234,183 @@ class TestGustCompile:
         )
         assert (result is not None) == (failure == "none")
         assert (work / "a.obj").exists() == (failure == "none")
+
+    def test_opted_in_batch_has_same_argv_on_local_fallback_and_worker(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = tmp_path / "ordinary-checkout"
+        src = root / "src"
+        src.mkdir(parents=True)
+        (src / "needed.h").write_text("#define N 7\n")
+        (src / "unrelated.h").write_text("#define SECRET 0\n")
+        (root / "original").mkdir()
+        (root / "original" / "reference.exe").write_bytes(b"private fixture")
+        (root / "rebrew-functions.toml").write_text("# private fixture metadata\n")
+        image_root = tmp_path / "image"
+        sdk = image_root / "opt/msvc6.0-sp5/VC98/Include"
+        sdk.mkdir(parents=True)
+        monkeypatch.setattr(unshare, "prepared_rootfs", lambda _tag, _image: image_root)
+        monkeypatch.setenv("REBREW_RUNNER", "wine")
+        flags = ["/nologo", "/I", str(src), "/D", "FLAG=1"]
+        mounts = [(str(root), str(root)), (str(src), str(src))]
+        argv = ["/nologo", "/I", f"{gust.PROJECT_ROOT}/src", "/D", "FLAG=1", "/c", "a.c", "b.c"]
+        seen: list[list[str]] = []
+
+        def local(image: str, args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            assert image == _IMAGE
+            assert kwargs["mounts"] == [(str(root), gust.PROJECT_ROOT)]
+            assert kwargs["private_work"] is True
+            seen.append(args)
+            for name in ("a.obj", "b.obj"):
+                (kwargs["workdir"] / name).write_bytes(b"same object")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        def compile_batch(label: str) -> dict[str, bytes]:
+            work = tmp_path / label
+            work.mkdir()
+            for name in ("a.c", "b.c"):
+                (work / name).write_text('#include "needed.h"\nint v;\n')
+            objs, err = compile_batch_objs(
+                _SPEC,
+                ["a.c", "b.c"],
+                flags,
+                work,
+                mounts,
+                5,
+                image_id=_IMAGE,
+                execution_backend="unshare",
+                gust_project_root=root,
+            )
+            assert err == ""
+            return {name: Path(path).read_bytes() for name, path in objs.items()}
+
+        monkeypatch.setattr(unshare, "run_unshare", local)
+        monkeypatch.delenv("GUST_REBREW_SOCKET", raising=False)
+        plain = compile_batch("plain")
+        monkeypatch.setenv("GUST_REBREW_SOCKET", "/unused.sock")
+
+        def exchange(_address: str, action: dict[str, Any]) -> Any:
+            assert action["version"] == 2
+            assert action["argv"] == argv
+            assert str(root).encode() not in gust.frame(action)
+            assert set(action["project_inputs"]) == {"src/needed.h"}
+            assert set(action["inputs"]) == {"a.c", "b.c"}
+            if len(seen) == 1:
+                return {"decision": "local"}
+            return {
+                "decision": "compiled",
+                "image": _IMAGE,
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": "",
+                "outputs": {
+                    name: gust.output_record(b"same object") for name in ("a.obj", "b.obj")
+                },
+            }
+
+        monkeypatch.setattr(gust, "_exchange", exchange)
+        assert plain == compile_batch("decline") == compile_batch("remote")
+        assert len(plain) == 2
+        assert seen == [argv, argv]
+
+    @pytest.mark.parametrize("case", ["external", "alias", "unsupported"])
+    def test_guest_mapping_refuses_unknown_paths(self, tmp_path: Path, case: str) -> None:
+        root = tmp_path / "checkout"
+        root.mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        flags = ["/nologo", "/I" + str(root)]
+        mounts = [(str(root), str(root))]
+        if case == "external":
+            flags.append("/I" + str(outside))
+            mounts.append((str(outside), str(outside)))
+        elif case == "alias":
+            alias = root / "alias"
+            alias.symlink_to(outside, target_is_directory=True)
+            flags.append("/I" + str(alias))
+        else:
+            flags.append("/Faout.asm")
+        assert gust.map_project_mounts(root, flags, mounts) is None
+
+    def test_host_path_in_staged_input_stays_local(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root, work, sdk = (tmp_path / name for name in ("checkout", "work", "sdk"))
+        for directory in (root, work, sdk):
+            directory.mkdir()
+        (work / "a.c").write_text(f'const char *name = "{root}";')
+        monkeypatch.setenv("GUST_REBREW_SOCKET", "/unused.sock")
+        monkeypatch.setattr(gust, "_exchange", lambda *_: pytest.fail("host path must stay local"))
+        assert (
+            gust.try_compile(
+                profile=_SPEC.name,
+                image=_IMAGE,
+                runner="wine",
+                argv=["/c", "a.c"],
+                timeout=5,
+                workdir=work,
+                sources=("a.c",),
+                outputs=("a.obj",),
+                epoch=None,
+                sdk=sdk,
+                project_root=root,
+            )
+            is None
+        )
+
+    def test_project_config_opt_in_changes_verification_identity(self, tmp_path: Path) -> None:
+        from rebrew.config import load_config
+        from rebrew.verify.hash import compiler_config_hash
+
+        config = tmp_path / "rebrew-project.toml"
+        base = (
+            '[targets.fixture]\nbinary = "fixture.exe"\n[compiler]\nexecution_backend = "unshare"\n'
+        )
+        config.write_text(base)
+        plain = load_config(tmp_path, target="fixture")
+        config.write_text(base + "gust_guest_root = true\n")
+        opted_in = load_config(tmp_path, target="fixture")
+        assert not plain.gust_guest_root
+        assert opted_in.gust_guest_root
+        assert compiler_config_hash(plain) != compiler_config_hash(opted_in)
+
+    @pytest.mark.parametrize("opt_in", [False, True])
+    def test_single_compile_preserves_opt_in_and_default_paths(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opt_in: bool
+    ) -> None:
+        from rebrew.compiler import compile as compiler
+        from rebrew.config import load_config
+
+        root = tmp_path / "ordinary-checkout"
+        src = root / "src"
+        src.mkdir(parents=True)
+        unit = src / "unit.c"
+        unit.write_text("int unit;\n")
+        (root / "rebrew-project.toml").write_text(
+            '[targets.fixture]\nbinary = "fixture.exe"\nreversed_dir = "src"\n'
+            '[compiler]\nexecution_backend = "unshare"\nprofile = "msvc-6.0-sp5"\nincludes = "src"\n'
+            f"gust_guest_root = {str(opt_in).lower()}\n"
+        )
+        cfg = load_config(root, target="fixture")
+        work = tmp_path / "stage"
+        work.mkdir()
+
+        def local(image: str, args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            assert image == _IMAGE
+            expected = f"{gust.PROJECT_ROOT}/src" if opt_in else str(src)
+            assert f"/I{expected}" in args
+            if opt_in:
+                assert kwargs["mounts"] == [(str(root), gust.PROJECT_ROOT)]
+                assert kwargs["private_work"]
+            else:
+                assert (str(root), str(root)) in kwargs["mounts"]
+                assert "private_work" not in kwargs
+            (work / "unit.obj").write_bytes(b"fixture")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        monkeypatch.setattr(compiler, "unshare_image_id", lambda _tag: _IMAGE)
+        monkeypatch.setattr(unshare, "run_unshare", local)
+        monkeypatch.delenv("GUST_REBREW_SOCKET", raising=False)
+        obj, error = compiler.compile_to_obj(cfg, unit, "/O2", work, use_cache=False)
+        assert not error and obj is not None
+        assert Path(obj).read_bytes() == b"fixture"

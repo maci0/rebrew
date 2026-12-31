@@ -591,6 +591,7 @@ KNOWN_COMPILER_KEYS = {
     "command",
     "runner",
     "execution_backend",
+    "gust_guest_root",
     "includes",
     "libs",
     "cflags",
