@@ -59,6 +59,7 @@ __all__ = [
     "import_registry_image",
     "in_warm_session_scope",
     "prepare_backend",
+    "prepared_image",
     "record_image_tag",
     "recorded_image_id",
     "run_unshare",
@@ -771,6 +772,14 @@ def exported_rootfs(image_id: str) -> Path:
     return _image(_cache_root(), image_id)[0]
 
 
+def prepared_image(image_id: str, env: dict[str, str]) -> tuple[Path, dict[str, str]]:
+    """The exported root of *image_id* and the full environment of a run with *env*."""
+    root = _cache_root()
+    with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
+        rootfs, info = _image(root, image_id)
+    return rootfs, _environment(info, env)
+
+
 def _make_removable(tree: Path) -> None:
     """Give the owner full access to every directory under *tree* (overlayfs mode-000 work dirs, read-only image dirs)."""
     for parent, directories, _ in os.walk(tree, topdown=True, followlinks=False):
@@ -913,6 +922,15 @@ def _process_args(
     return [exe, *args]
 
 
+def _environment(info: dict[str, Any], env: dict[str, str]) -> dict[str, str]:
+    """The environment of one run: the image's, then *env*."""
+    environment = dict(item.split("=", 1) for item in info["Config"].get("Env", []) if "=" in item)
+    environment.update(env)
+    # ruff: ignore[hardcoded-temp-file] -- sandbox cache fallback, not a created temp file
+    environment.setdefault("XDG_CACHE_HOME", "/tmp")
+    return environment
+
+
 def _profile(
     rootfs: Path,
     info: dict[str, Any],
@@ -935,12 +953,8 @@ def _profile(
         if not resolved_cwd.is_relative_to(resolved_workdir):
             raise UnshareError("CMake cwd must be inside the mounted project root")
         cwd = str(resolved_cwd)
-    config = info["Config"]
     process_args = _process_args(info, entrypoint, args, rootfs=rootfs)
-    environment = dict(item.split("=", 1) for item in config.get("Env", []) if "=" in item)
-    environment.update(env)
-    # ruff: ignore[hardcoded-temp-file] -- sandbox cache fallback, not a created temp file
-    environment.setdefault("XDG_CACHE_HOME", "/tmp")
+    environment = _environment(info, env)
     has_wineprefix = "WINEPREFIX" in environment
     if environment.get("HOME") != "/home/rebrew" or (
         has_wineprefix and environment.get("WINEPREFIX") != "/opt/wineprefix"

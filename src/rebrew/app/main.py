@@ -2766,7 +2766,7 @@ def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
     Avoids importing ``typer``, ``rebrew.cli``, ``rich``, and ``cmake_tc`` on the
     hot CMake/Ninja ``unshare`` ``cl`` path and on missing-project-root errors.
     Falls back to ``cmake_tc.driver_main`` for Docker/Podman, response files,
-    non-MSVC families, ``SOURCE_DATE_EPOCH``, or any error requiring formatted
+    non-MSVC families, ``SOURCE_DATE_EPOCH``, ``REBREW_ACTION_SOCKET``, or any error requiring formatted
     diagnostics.
     """
     from pathlib import Path, PurePosixPath
@@ -2779,7 +2779,11 @@ def _fast_build_driver(mode_str: str, tool_args: list[str]) -> bool:
             "CMake from inside the project (build dir under the project root)"
         )
 
-    if mode_str != "cl" or os.environ.get("SOURCE_DATE_EPOCH"):
+    if (
+        mode_str != "cl"
+        or os.environ.get("SOURCE_DATE_EPOCH")
+        or os.environ.get("REBREW_ACTION_SOCKET")
+    ):
         return False
 
     argv: list[str] = []

@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Added:** A build launcher can run compiles for the unshare backend. It sets `REBREW_ACTION_SOCKET`, and `rebrew build driver cl` and the compiles of `verify` and `test` offer it each action with its exact image, argv, guest paths, input digests and outputs. A declined, failed or incomplete action runs natively ([compile actions](docs/COMPILE_ACTIONS.md)).
+
 ## [6.195.0] - 2026-12-29
 
 - **Fix:** Assembly provenance accepts function bodies where a target-selected branch opens a statement closed after `#endif`.

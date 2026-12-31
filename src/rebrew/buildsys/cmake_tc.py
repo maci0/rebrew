@@ -46,6 +46,7 @@ lazy from typing import Any
 import typer
 
 lazy from rebrew.cli import console, error_exit, json_print, option_default, require_config
+lazy from rebrew.compiler.action import action_socket
 lazy from rebrew.compiler.temp_dirs import xdg_cache_home
 lazy from rebrew.compiler.toolchain import (
     ToolchainSpec,
@@ -885,6 +886,9 @@ def _unshare_run(
         session = None
     with _response_dir(spec, mode, args, root) as rsp_dir:
         command.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
+        # A response file's quoting is not parsed; such a compile stays local.
+        offered = mode == "cl" and rsp_dir is None and action_socket()
+        options: dict[str, Any] = {"compile_args": args} if offered else {}
         result = run_toolchain(
             replace(spec, image_entrypoint=entrypoint),
             command,
@@ -894,6 +898,7 @@ def _unshare_run(
             execution_backend="unshare",
             timeout=3600,
             session=session,
+            **options,
         )
     sys.stdout.write((result.stdout + result.stderr).replace("\r", ""))
     sys.stdout.flush()

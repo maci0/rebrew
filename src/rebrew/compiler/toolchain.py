@@ -2241,6 +2241,7 @@ class _ToolchainRun:
     __slots__ = (
         "args",
         "capture_image",
+        "compile_args",
         "execution_backend",
         "image_id",
         "mounts",
@@ -2265,6 +2266,7 @@ class _ToolchainRun:
         capture_image: bool,
         session: list[str] | None,
         project_root: Path | None = None,
+        compile_args: list[str] | None = None,
     ) -> None:
         self.spec = spec
         self.args = args
@@ -2277,6 +2279,7 @@ class _ToolchainRun:
         self.capture_image = capture_image
         self.session = session
         self.project_root = project_root
+        self.compile_args = compile_args
 
     @override
     def __repr__(self) -> str:
@@ -2525,6 +2528,27 @@ def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
             tool_exe = "BCC32.EXE" if spec.family == "borland" else "CL.EXE"
             entrypoint = "/usr/local/bin/wibo"
             args = [(PurePosixPath(spec.tool_root) / tool_exe).as_posix(), *run.args]
+        if run.compile_args is not None and is_wine_32 and spec.family == "msvc" and entrypoint:
+            from rebrew.compiler.action import ResolvedCompile, offer_compile
+
+            done = offer_compile(
+                ResolvedCompile(
+                    toolchain=spec.name,
+                    image_id=admitted,
+                    runner=image_pe_runner(spec),
+                    command=[entrypoint, *args],
+                    args=run.compile_args,
+                    env=env,
+                    workdir=run.workdir,
+                    mounts=run.mounts,
+                    project_cwd=run.project_cwd,
+                    timeout=run.timeout,
+                )
+            )
+            if done is not None:
+                return RunResult(
+                    done.returncode, done.stdout, done.stderr, backend="unshare", image_id=admitted
+                )
         result = run_unshare(
             admitted,
             args,
@@ -2776,6 +2800,7 @@ def run_toolchain(
     capture_image: bool = False,
     session: list[str] | None = None,
     project_root: str | Path | None = None,
+    compile_args: list[str] | None = None,
 ) -> RunResult:
     """Invoke a toolchain's compiler on the local backend.
 
@@ -2833,6 +2858,10 @@ def run_toolchain(
             in a warm sandbox (:func:`rebrew.compiler.unshare.run_unshare`).
         project_root: Project root used to resolve relative ``host_path``
             entries in native toolchain overlays.
+        compile_args: The CL command line in *args* with POSIX paths and
+            response files expanded. Set by a compile-only caller, it lets an
+            unshare run be offered to an outer accelerator
+            (:mod:`rebrew.compiler.action`).
 
     Raises:
         ToolchainError: withdrawn profile (``kind="validation"``), bad
@@ -2862,6 +2891,7 @@ def run_toolchain(
         capture_image=capture_image,
         session=session,
         project_root=Path(project_root) if project_root is not None else None,
+        compile_args=compile_args,
     )
     if execution_backend == "host":
         return _run_host_compiler(run)
