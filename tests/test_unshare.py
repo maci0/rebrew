@@ -3094,3 +3094,74 @@ def test_registry_import_caches_flattened_image(
         ["crane", "--platform", "linux/amd64", "config", reference],
         ["crane", "--platform", "linux/amd64", "export", reference],
     ]
+
+
+class TestGustWorkerNamespace:
+    def test_prepared_synthetic_image_preserves_partial_objects(
+        self, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        import sys
+
+        from rebrew.compiler.gust import frame, output_record
+
+        rootfs = _native_rootfs(tmp_path_factory, tmp_path)
+        cache = _native_cache(tmp_path_factory, tmp_path / "cache")
+        probe = tmp_path / "cl.c"
+        probe.write_text(r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    char cwd[256];
+    if (argc != 4 || strcmp(argv[1], "/c") || strcmp(argv[2], "a.c") ||
+        strcmp(argv[3], "b.c") || !getcwd(cwd, sizeof(cwd)) || strcmp(cwd, "/work") ||
+        strcmp(getenv("REBREW_RUNNER"), "wine") || getenv("DISPLAY") ||
+        access("a.c", R_OK) || access("b.c", R_OK)) return 99;
+    FILE *output = fopen("a.obj", "wb");
+    if (!output) return 99;
+    fputs("fixture object", output);
+    fclose(output);
+    fputs("fixture diagnostic", stderr);
+    return 2;
+}
+""")
+        entrypoint = rootfs / "usr/local/bin/cl"
+        entrypoint.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["cc", "-static", str(probe), "-o", str(entrypoint)], check=True, timeout=15)
+        spec = TOOLCHAINS["msvc-6.0-sp5"]
+        prepared = cache / "rebrew/experimental-unshare"
+        export = prepared / "images-v2" / _IMAGE_ID.removeprefix("sha256:")
+        export.mkdir(parents=True)
+        rootfs.rename(export / "rootfs")
+        info = _info()
+        info["RepoTags"] = [spec.image]
+        (export / "image.json").write_text(json.dumps(info))
+        (prepared / "image-tags.json").write_text(json.dumps({spec.image: _IMAGE_ID}))
+        result = subprocess.run(
+            [sys.executable, "-m", "rebrew.compiler.gust_worker"],
+            input=frame(
+                {
+                    "version": 1,
+                    "profile": spec.name,
+                    "image": _IMAGE_ID,
+                    "runner": "wine",
+                    "argv": ["/c", "a.c", "b.c"],
+                    "timeout_ms": 20_000,
+                    "inputs": {"a.c": "aW50IGE7", "b.c": "aW50IGI7"},
+                    "outputs": ["a.obj", "b.obj"],
+                }
+            ),
+            capture_output=True,
+            check=True,
+            timeout=30,
+            env=dict(os.environ, XDG_CACHE_HOME=str(cache)),
+        )
+        assert json.loads(result.stdout) == {
+            "decision": "compiled",
+            "image": _IMAGE_ID,
+            "exit_code": 2,
+            "stdout": "",
+            "stderr": "fixture diagnostic",
+            "outputs": {"a.obj": output_record(b"fixture object")},
+        }

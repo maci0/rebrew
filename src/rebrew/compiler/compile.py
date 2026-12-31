@@ -2937,6 +2937,8 @@ def compile_to_obj(
             execution_options: dict[str, Any] = {"execution_backend": backend} if backend else {}
             if image_receipts is not None:
                 execution_options["capture_image"] = True
+            if not in_place and backend == "unshare" and os.environ.get("GUST_REBREW_SOCKET"):
+                execution_options["gust_files"] = ((src_name,), (obj_name,))
             if spec.image is None and getattr(cfg, "root", None) is not None:
                 execution_options["project_root"] = cfg.root
             tr = run_toolchain(
@@ -3246,6 +3248,11 @@ def compile_batch_objs(
         execution_options["capture_image"] = True
     if project_root is not None:
         execution_options["project_root"] = project_root
+    if execution_backend == "unshare" and os.environ.get("GUST_REBREW_SOCKET"):
+        execution_options["gust_files"] = (
+            tuple(src_names),
+            tuple(Path(src).stem + ".obj" for src in src_names),
+        )
     try:
         tr = run_toolchain(
             spec,

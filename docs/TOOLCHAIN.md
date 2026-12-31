@@ -13,6 +13,50 @@ Packaged profiles and image pins: [vendored manifest](../src/rebrew/compiler/too
 
 The default backend runs the profile's toolchain image through Docker.
 
+### Cooperative Gust compilation
+
+With `GUST_REBREW_SOCKET` set by a trusted local Gust coordinator, Rebrew can
+offer single-file or batch MSVC compile actions just before the configured
+`unshare` invocation. Rebrew still owns its object cache, compiler
+selection, batch recovery and reference comparison. No setting changes the
+configured backend. The socket is opt-in and must belong to the operator's
+private coordinator.
+
+Version 1 accepts an isolated, flat `/work` staging directory containing
+only declared sources and supported Rebrew-generated response files. Extra
+mounts, same-path project directories, existing outputs, undeclared files,
+path-bearing flags and unsupported response syntax stay local. This includes
+the Guild Verify workload's project mounts. The request carries staged
+bytes, compiler profile, admitted image digest, PE runner, compiler argv,
+timeout, expected object names and the optional reproducible clock.
+Reference binaries, metadata stores, environment and the project tree do
+not enter the action. Declines, missing replies and unusable replies invoke
+the original local action. A completed compiler failure preserves its exit
+status, diagnostics and any valid partial batch objects.
+
+Configure the trusted worker command with the Python interpreter containing
+Rebrew. It reads and writes one newline-terminated JSON object on standard
+streams.
+
+```sh
+python3.15 -m rebrew.compiler.gust_worker
+```
+
+The worker requires an already prepared local export matching the requested
+profile and digest. It runs only the registered compiler entry point in
+`unshare`; the request cannot install a toolchain, supply a command or mount
+host paths. Both ends limit each JSON line to 32 MiB. Each object carries a
+SHA-256 digest, which Rebrew checks before publishing results in its staging
+directory.
+
+A future explicit mount closure can reuse
+`compiler.compile.local_include_order` and
+`compiler.cache.scan_include_closure` for header data, search order, missing
+candidates and symlink identities. The HTTP include bundle rewrites
+directories and cannot be substituted for same-path unshare mounts.
+A mount design must also declare generated inputs and preserve the batch's
+path spellings and image-provided SDK.
+
 ### Remote recompile service
 
 `[compiler] recompile_url` (`REBREW_RECOMPILE_URL` wins) routes every compile
