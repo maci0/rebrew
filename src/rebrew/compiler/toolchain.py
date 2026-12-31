@@ -2515,26 +2515,32 @@ def _run_unshare_compiler(
         )
     try:
         env = image_compile_env(spec)
-        if (
-            gust_files is not None
-            and not run.mounts
-            and run.project_cwd is None
-            and run.session is None
-        ):
-            from rebrew.compiler.gust import profile_supported, try_compile
+        if gust_files is not None and run.project_cwd is None and run.session is None:
+            from rebrew.compiler.gust import profile_supported, project_sdk, try_compile
+            from rebrew.compiler.unshare import prepared_rootfs
 
             if profile_supported(spec) and os.environ.get("GUST_REBREW_SOCKET"):
                 sources, outputs = gust_files
-                remote = try_compile(
-                    profile=spec.name,
-                    image=admitted,
-                    runner=image_pe_runner(spec),
-                    argv=run.args,
-                    workdir=run.workdir,
-                    timeout=run.timeout,
-                    sources=sources,
-                    outputs=outputs,
-                    epoch=env.get("SOURCE_DATE_EPOCH"),
+                sdk = None
+                if run.mounts and spec.image is not None:
+                    sdk = project_sdk(
+                        run.mounts, env.get("INCLUDE", ""), prepared_rootfs(spec.image, admitted)
+                    )
+                remote = (
+                    None
+                    if run.mounts and sdk is None
+                    else try_compile(
+                        profile=spec.name,
+                        image=admitted,
+                        runner=image_pe_runner(spec),
+                        argv=run.args,
+                        workdir=run.workdir,
+                        timeout=run.timeout,
+                        sources=sources,
+                        outputs=outputs,
+                        epoch=env.get("SOURCE_DATE_EPOCH"),
+                        sdk=sdk,
+                    )
                 )
                 if remote is not None:
                     return RunResult(*remote, backend="unshare", image_id=admitted)

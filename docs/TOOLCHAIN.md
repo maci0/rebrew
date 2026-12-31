@@ -25,8 +25,8 @@ private coordinator.
 Version 1 accepts an isolated, flat `/work` staging directory containing
 only declared sources and supported Rebrew-generated response files. Extra
 mounts, same-path project directories, existing outputs, undeclared files,
-path-bearing flags and unsupported response syntax stay local. This includes
-the Guild Verify workload's project mounts. The request carries staged
+path-bearing flags and unsupported response syntax stay local in version 1.
+The request carries staged
 bytes, compiler profile, admitted image digest, PE runner, compiler argv,
 timeout, expected object names and the optional reproducible clock.
 Reference binaries, metadata stores, environment and the project tree do
@@ -49,13 +49,18 @@ host paths. Both ends limit each JSON line to 32 MiB. Each object carries a
 SHA-256 digest, which Rebrew checks before publishing results in its staging
 directory.
 
-A future explicit mount closure can reuse
-`compiler.compile.local_include_order` and
-`compiler.cache.scan_include_closure` for header data, search order, missing
-candidates and symlink identities. The HTTP include bundle rewrites
-directories and cannot be substituted for same-path unshare mounts.
-A mount design must also declare generated inputs and preserve the batch's
-path spellings and image-provided SDK.
+Version 2 adds `project_inputs`, a mapping of relative header paths to
+base64 data. It admits same-path mounts only for a user-owned, private
+scratch project at the reserved `/var/tmp/gust-rebrew-project` path. Run both
+the baseline and offloaded comparison from that same path. The worker
+binds a private copy of just the proven header closure there. Compiler
+arguments keep their original spelling and contain no other host path.
+The closure uses `scan_include_closure` in MSVC mode with the final
+include order and the exact SDK from the prepared image. SDK files stay
+in the image. Only text headers under `src/` or `references/` can be sent.
+Missing includes, unstable inputs, alias paths and unsupported flags
+defer to the original local compile. No complete Guild workload has
+been admitted by this route yet.
 
 ### Remote recompile service
 

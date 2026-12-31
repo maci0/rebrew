@@ -15,6 +15,9 @@ lazy from pathlib import Path
 MAX_FRAME = 32 * 1024 * 1024
 MAX_FILE = 8 * 1024 * 1024
 MAX_FILES = 256
+# A common guest path preserves the original argv and __FILE__ spelling.
+# ruff: ignore[hardcoded-temp-file] -- fixed sandbox path, not host temporary allocation
+PROJECT_ROOT = "/var/tmp/gust-rebrew-project"
 RESPONSE_FILES = ("rebrew-batch.rsp", "rebrew-batch-flags.rsp")
 
 
@@ -68,13 +71,63 @@ def _expanded_args(argv: list[str], files: dict[str, bytes]) -> list[str]:
     return expanded
 
 
-def validate_action(action: Any) -> dict[str, bytes]:
-    """Validate the v1 action and return its decoded private staged files."""
+def _project_path(value: str) -> bool:
+    return all(_filename(part) and not part.endswith(".") for part in value.split("/"))
+
+
+def _header_path(value: str) -> bool:
+    return (
+        _project_path(value)
+        and value.split("/", 1)[0] in {"src", "references"}
+        and Path(value).suffix.lower() in {".h", ".hpp", ".hxx", ".inl", ".inc"}
+    )
+
+
+def _normalized_args(argv: list[str]) -> list[str]:
+    tokens = iter(argv)
+    return [
+        arg + next(tokens, "") if arg in ("/I", "-I", "/D", "-D", "/U", "-U") else arg
+        for arg in tokens
+    ]
+
+
+def _include_dir(arg: str) -> str | None:
+    if not arg.startswith(("/I", "-I")):
+        return None
+    directory = arg[2:]
+    if directory == PROJECT_ROOT:
+        return directory
+    if directory.startswith(PROJECT_ROOT + "/"):
+        if _project_path(directory.removeprefix(PROJECT_ROOT + "/")):
+            return directory
+    elif directory == "." or _project_path(directory):
+        return directory
+    raise ValueError("include directory outside the reserved project and work roots")
+
+
+def validate_action(action: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
+    """Validate the action and decode private work and project files."""
     required = {"version", "profile", "image", "runner", "argv", "timeout_ms", "inputs", "outputs"}
-    if not isinstance(action, dict) or action.keys() - {"source_date_epoch"} != required:
+    if not isinstance(action, dict):
         raise ValueError("invalid action fields")
-    if type(action["version"]) is not int or action["version"] != 1:
+    version = action.get("version")
+    if type(version) is not int or version not in (1, 2):
         raise ValueError("unsupported action version")
+    if version == 2:
+        required.add("project_inputs")
+    if action.keys() - {"source_date_epoch"} != required:
+        raise ValueError("invalid action fields")
+    project_inputs = action.get("project_inputs", {})
+    if (
+        not isinstance(project_inputs, dict)
+        or len(project_inputs) > MAX_FILES
+        or not all(_header_path(name) for name in project_inputs)
+        or len({name.lower() for name in project_inputs}) != len(project_inputs)
+    ):
+        raise ValueError("invalid project header paths")
+    headers = {name: base64.b64decode(data, validate=True) for name, data in project_inputs.items()}
+    if any(len(data) > MAX_FILE or b"\0" in data for data in headers.values()):
+        raise ValueError("invalid project header contents")
     profile, image, runner = (action[k] for k in ("profile", "image", "runner"))
     if (
         not _filename(profile)
@@ -110,7 +163,7 @@ def validate_action(action: Any) -> dict[str, bytes]:
     files = {name: base64.b64decode(data, validate=True) for name, data in inputs.items()}
     if any(len(data) > MAX_FILE for data in files.values()):
         raise ValueError("oversize staged input")
-    expanded = _expanded_args(argv, files)
+    expanded = _normalized_args(_expanded_args(argv, files))
     sources: list[str] = []
     object_name = None
     for arg in expanded:
@@ -118,6 +171,8 @@ def validate_action(action: Any) -> dict[str, bytes]:
             sources.append(arg)
         elif arg.startswith("/Fo") and _filename(arg[3:]) and object_name is None:
             object_name = arg[3:]
+        elif version == 2 and _include_dir(arg) is not None:
+            continue
         elif not re.fullmatch(
             r"/(?:c|nologo|w|W[0-4X]|O[012adgistwxy]|Ob[012]|G[3-7dfryFsZ]|Gs[0-9]+|"
             r"M[DLT]d?|J|Za|Ze|Zp[124816]+|TC|TP|X|D[A-Za-z_][A-Za-z0-9_]*(?:=[A-Za-z0-9_+-]+)?|"
@@ -138,7 +193,7 @@ def validate_action(action: Any) -> dict[str, bytes]:
     expected = {object_name} if object_name else {Path(name).stem + ".obj" for name in sources}
     if set(outputs) != expected or any(not name.lower().endswith(".obj") for name in outputs):
         raise ValueError("outputs do not match the compile command")
-    return files
+    return files, headers
 
 
 def frame(value: Any) -> bytes:
@@ -222,6 +277,94 @@ def _accept(action: dict[str, Any], reply: Any, workdir: Path) -> tuple[int, str
     return code, stdout, stderr
 
 
+def project_sdk(
+    mounts: list[tuple[str, str]],
+    include: str,
+    image_root: Path | None,
+) -> Path | None:
+    """Admit only a private local scratch root and its exact image SDK."""
+    root = Path(PROJECT_ROOT)
+    if image_root is None or (PROJECT_ROOT, PROJECT_ROOT) not in mounts:
+        return None
+    try:
+        info = root.stat()
+        if (
+            root.resolve() != root
+            or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o077
+        ):
+            return None
+        for host, guest in mounts:
+            path = Path(host)
+            if host != guest or not path.is_relative_to(root) or path.resolve() != path:
+                return None
+        if not include.startswith("Z:\\") or ";" in include:
+            return None
+        sdk = image_root / include[3:].replace("\\", "/")
+        if sdk.resolve() != sdk or not sdk.is_dir() or not sdk.is_relative_to(image_root):
+            return None
+        return sdk
+    except OSError:
+        return None
+
+
+def project_include_dirs(argv: list[str], files: dict[str, bytes]) -> tuple[str, ...]:
+    """Return the fixed-root include directory spellings from a validated action."""
+    return tuple(
+        directory.removeprefix(PROJECT_ROOT).lstrip("/")
+        for arg in _normalized_args(_expanded_args(argv, files))
+        if (directory := _include_dir(arg)) is not None and directory.startswith("/")
+    )
+
+
+def _project_closure(
+    work: Path, argv: list[str], files: dict[str, bytes], sdk: Path
+) -> dict[str, bytes]:
+    from rebrew.compiler.cache import scan_include_closure
+
+    root = Path(PROJECT_ROOT)
+    dirs = [
+        str(Path(directory) if directory.startswith("/") else work / directory)
+        for arg in _normalized_args(_expanded_args(argv, files))
+        if (directory := _include_dir(arg)) is not None
+    ]
+    dirs.append(str(sdk))
+    headers: dict[str, bytes] = {}
+    for name, source in files.items():
+        if name in RESPONSE_FILES:
+            continue
+        contents: dict[str, bytes] = {}
+        lexical: list[tuple[Path, Path]] = []
+        missing: list[tuple[str, tuple[str, ...]]] = []
+        _, uncertain, _, consistent = scan_include_closure(
+            source.decode("utf-8-sig"),
+            str(work),
+            tuple(dirs),
+            contents=contents,
+            lexical=lexical,
+            unresolved=missing,
+            msvc_include_parents=True,
+        )
+        if uncertain or not consistent or missing:
+            raise ValueError("incomplete compiler header closure")
+        for spelling, resolved in lexical:
+            if spelling.is_relative_to(sdk) and resolved.is_relative_to(sdk):
+                continue
+            if not spelling.is_relative_to(root) or spelling != resolved:
+                raise ValueError(
+                    "header outside the reserved project root or reached through an alias"
+                )
+            relative = spelling.relative_to(root).as_posix()
+            if not _header_path(relative):
+                raise ValueError("unsupported project header path")
+            data = contents[str(resolved)]
+            if relative in headers and headers[relative] != data:
+                raise ValueError("project header changed during scanning")
+            headers[relative] = data
+    return headers
+
+
 def try_compile(
     *,
     profile: str,
@@ -233,6 +376,7 @@ def try_compile(
     sources: tuple[str, ...],
     outputs: tuple[str, ...],
     epoch: str | None,
+    sdk: Path | None = None,
 ) -> tuple[int, str, str] | None:
     """Offer an eligible private staging directory to the local coordinator."""
     address = os.environ.get("GUST_REBREW_SOCKET", "")
@@ -247,8 +391,10 @@ def try_compile(
             return None
         inputs: dict[str, str] = {}
         total = 0
+        files: dict[str, bytes] = {}
         for name in sorted(names):
             data = read_regular(workdir / name)
+            files[name] = data
             total += len(data)
             if total > MAX_FRAME * 3 // 4:
                 return None
@@ -265,7 +411,16 @@ def try_compile(
         }
         if epoch is not None:
             action["source_date_epoch"] = epoch
-        snapshot = validate_action(action)
+        if sdk is not None:
+            headers = _project_closure(workdir, argv, files, sdk)
+            if total + sum(map(len, headers.values())) > MAX_FRAME * 3 // 4:
+                return None
+            action["version"] = 2
+            action["project_inputs"] = {
+                name: base64.b64encode(data).decode("ascii")
+                for name, data in sorted(headers.items())
+            }
+        snapshot, header_snapshot = validate_action(action)
         reply = _exchange(address, action)
         if not isinstance(reply, dict) or reply.get("decision") != "compiled":
             return None
@@ -273,6 +428,8 @@ def try_compile(
             read_regular(workdir / name) != data for name, data in snapshot.items()
         ):
             return None
+        if sdk is not None and _project_closure(workdir, argv, files, sdk) != header_snapshot:
+            return None
         return _accept(action, reply, workdir)
-    except OSError, TypeError, ValueError, RecursionError:
+    except OSError, TypeError, ValueError, KeyError, RecursionError:
         return None

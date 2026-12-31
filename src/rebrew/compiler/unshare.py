@@ -59,6 +59,7 @@ __all__ = [
     "import_registry_image",
     "in_warm_session_scope",
     "prepare_backend",
+    "prepared_rootfs",
     "record_image_tag",
     "recorded_image_id",
     "run_unshare",
@@ -769,6 +770,13 @@ def _image(root: Path, image_id: str) -> tuple[Path, dict[str, Any]]:
 def exported_rootfs(image_id: str) -> Path:
     """Root filesystem the runner compiles from for *image_id*, exported on first use."""
     return _image(_cache_root(), image_id)[0]
+
+
+def prepared_rootfs(tag: str, image_id: str) -> Path | None:
+    """Return a matching prepared export without contacting a container runtime."""
+    if not _admitted(image_id) or recorded_image_id(tag) != image_id:
+        return None
+    return _cache_root() / "images-v2" / image_id.removeprefix("sha256:") / "rootfs"
 
 
 def _make_removable(tree: Path) -> None:

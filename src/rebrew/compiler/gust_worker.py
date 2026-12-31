@@ -7,10 +7,12 @@ lazy from pathlib import Path
 
 lazy from rebrew.compiler.gust import (
     MAX_FRAME,
+    PROJECT_ROOT,
     decode_frame,
     frame,
     output_record,
     profile_supported,
+    project_include_dirs,
     read_regular,
     validate_action,
 )
@@ -24,7 +26,7 @@ def main() -> None:
     response = frame({"decision": "local"})
     try:
         action = decode_frame(sys.stdin.buffer.readline(MAX_FRAME + 1))
-        inputs = validate_action(action)
+        inputs, headers = validate_action(action)
         spec = TOOLCHAINS.get(action["profile"])
         image = action["image"]
         if (
@@ -42,7 +44,20 @@ def main() -> None:
             if "source_date_epoch" in action:
                 os.environ["SOURCE_DATE_EPOCH"] = action["source_date_epoch"]
             with tempfile.TemporaryDirectory(prefix="rebrew-gust-") as directory:
-                workdir = Path(directory)
+                root = Path(directory)
+                workdir = root / "work"
+                workdir.mkdir()
+                mounts: list[tuple[str, str]] = []
+                if action["version"] == 2:
+                    project = root / "project"
+                    project.mkdir()
+                    for name in project_include_dirs(action["argv"], inputs):
+                        (project / name).mkdir(parents=True, exist_ok=True)
+                    for name, data in headers.items():
+                        dest = project / name
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_bytes(data)
+                    mounts.append((str(project), PROJECT_ROOT))
                 for name, data in inputs.items():
                     (workdir / name).write_bytes(data)
                 result = run_toolchain(
@@ -52,6 +67,7 @@ def main() -> None:
                     timeout=action["timeout_ms"] / 1000,
                     image_id=image,
                     execution_backend="unshare",
+                    mounts=mounts,
                 )
                 if result.image_id == image:
                     outputs = {}

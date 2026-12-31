@@ -3097,12 +3097,13 @@ def test_registry_import_caches_flattened_image(
 
 
 class TestGustWorkerNamespace:
+    @pytest.mark.parametrize("version", [1, 2])
     def test_prepared_synthetic_image_preserves_partial_objects(
-        self, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+        self, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, version: int
     ) -> None:
         import sys
 
-        from rebrew.compiler.gust import frame, output_record
+        from rebrew.compiler.gust import PROJECT_ROOT, frame, output_record
 
         rootfs = _native_rootfs(tmp_path_factory, tmp_path)
         cache = _native_cache(tmp_path_factory, tmp_path / "cache")
@@ -3114,10 +3115,17 @@ class TestGustWorkerNamespace:
 #include <unistd.h>
 int main(int argc, char **argv) {
     char cwd[256];
-    if (argc != 4 || strcmp(argv[1], "/c") || strcmp(argv[2], "a.c") ||
+    if ((argc != 4 && argc != 5) || strcmp(argv[1], "/c") || strcmp(argv[2], "a.c") ||
         strcmp(argv[3], "b.c") || !getcwd(cwd, sizeof(cwd)) || strcmp(cwd, "/work") ||
         strcmp(getenv("REBREW_RUNNER"), "wine") || getenv("DISPLAY") ||
         access("a.c", R_OK) || access("b.c", R_OK)) return 99;
+    if (argc == 5) {
+        FILE *header = fopen("/var/tmp/gust-rebrew-project/src/canary.h", "rb");
+        if (!header) { perror("fixture header"); return 98; }
+        if (fgetc(header) != 'X' || access("/var/tmp/gust-rebrew-project/original", F_OK) == 0)
+            return 97;
+        fclose(header);
+    }
     FILE *output = fopen("a.obj", "wb");
     if (!output) return 99;
     fputs("fixture object", output);
@@ -3138,20 +3146,22 @@ int main(int argc, char **argv) {
         info["RepoTags"] = [spec.image]
         (export / "image.json").write_text(json.dumps(info))
         (prepared / "image-tags.json").write_text(json.dumps({spec.image: _IMAGE_ID}))
+        action: dict[str, Any] = {
+            "version": version,
+            "profile": spec.name,
+            "image": _IMAGE_ID,
+            "runner": "wine",
+            "argv": ["/c", "a.c", "b.c"],
+            "timeout_ms": 20_000,
+            "inputs": {"a.c": "aW50IGE7", "b.c": "aW50IGI7"},
+            "outputs": ["a.obj", "b.obj"],
+        }
+        if version == 2:
+            action["argv"].append(f"/I{PROJECT_ROOT}/src")
+            action["project_inputs"] = {"src/canary.h": "WA=="}
         result = subprocess.run(
             [sys.executable, "-m", "rebrew.compiler.gust_worker"],
-            input=frame(
-                {
-                    "version": 1,
-                    "profile": spec.name,
-                    "image": _IMAGE_ID,
-                    "runner": "wine",
-                    "argv": ["/c", "a.c", "b.c"],
-                    "timeout_ms": 20_000,
-                    "inputs": {"a.c": "aW50IGE7", "b.c": "aW50IGI7"},
-                    "outputs": ["a.obj", "b.obj"],
-                }
-            ),
+            input=frame(action),
             capture_output=True,
             check=True,
             timeout=30,

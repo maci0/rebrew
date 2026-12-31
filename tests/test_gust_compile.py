@@ -173,3 +173,61 @@ class TestGustCompile:
             env={"XDG_CACHE_HOME": str(tmp_path)},
         )
         assert json.loads(result.stdout) == {"decision": "local"}
+
+    @pytest.mark.parametrize("failure", ["none", "mutated", "external", "undeclared"])
+    def test_reserved_project_closure(
+        self, failure: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        work, project, sdk = (tmp_path / name for name in ("work", "project", "sdk"))
+        for directory in (work, project / "src", sdk):
+            directory.mkdir(parents=True)
+        monkeypatch.setattr(gust, "PROJECT_ROOT", str(project))
+        monkeypatch.setenv("GUST_REBREW_SOCKET", str(tmp_path / "gust.sock"))
+        (work / "a.c").write_bytes(b'#include "a.h"\n#include <sdk.h>\nint a;')
+        header = project / "src/a.h"
+        header.write_bytes(b'#include "b.h"\n')
+        (project / "src/b.h").write_bytes(b"/* transitive */")
+        (project / "src/unread.h").write_bytes(b"/* not a dependency */")
+        (sdk / "sdk.h").write_bytes(b"/* image input */")
+        (project / "rebrew-functions.toml").write_bytes(b"private")
+        argv = ["/c", f"/I{project}/src", "a.c"]
+        if failure == "external":
+            (tmp_path / "private.h").write_bytes(b"private")
+            (project / "src/b.h").unlink()
+            (project / "src/b.h").symlink_to(tmp_path / "private.h")
+        elif failure == "undeclared":
+            argv.insert(1, "/I/absolute/elsewhere")
+
+        def exchange(address: str, action: dict[str, Any]) -> Any:
+            assert failure in ("none", "mutated")
+            files, headers = gust.validate_action(action)
+            assert action["version"] == 2
+            assert action["argv"] == argv
+            assert set(files) == {"a.c"}
+            assert set(headers) == {"src/a.h", "src/b.h"}
+            if failure == "mutated":
+                header.write_bytes(b"/* changed while running */")
+            return {
+                "decision": "compiled",
+                "image": _IMAGE,
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": "",
+                "outputs": {"a.obj": gust.output_record(b"obj")},
+            }
+
+        monkeypatch.setattr(gust, "_exchange", exchange)
+        result = gust.try_compile(
+            profile=_SPEC.name,
+            image=_IMAGE,
+            runner="wine",
+            argv=argv,
+            timeout=5,
+            workdir=work,
+            sources=("a.c",),
+            outputs=("a.obj",),
+            epoch=None,
+            sdk=sdk,
+        )
+        assert (result is not None) == (failure == "none")
+        assert (work / "a.obj").exists() == (failure == "none")

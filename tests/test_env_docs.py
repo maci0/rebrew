@@ -24,7 +24,7 @@ from pathlib import Path
 from parse_util import package_py_files, package_py_text
 
 _REPO = Path(__file__).resolve().parents[1]
-_NAME_RE = re.compile(r"REBREW_[A-Z0-9_]+")
+_NAME_RE = re.compile(r"(?<![A-Za-z0-9_])REBREW_[A-Z0-9_]+")
 
 #: REBREW_* names that never reach the process environment: preprocessor
 #: defines (``-DREBREW_ALLOW_NAKED``), CMake variables the generated
