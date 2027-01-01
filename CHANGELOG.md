@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.196.0] - 2027-01-01
+
 - **Fix:** Delphi `pascal_syntax` skips compiler directives (`{$...}`, `(*$...*)`) between a routine heading's semicolon and its body opener (`var`/`const`/`begin`/`procedure`) while keeping directives before an anchor as barriers, indexes top-level single-variable `var`/`threadvar` declarations for `DATA` anchors, and indexes `program Name;` headers for `.dpr` entry-point anchors.
 - **Fix:** `rebrew lint` skips C/C++ syntax checks (W020, W021, W022, W023, W024, W025, W037, E023 and C function-definition scans) on Pascal sources (`.pas`, `.pp`, `.dpr`, `.dpk`, `.lpr`) and targets configured with `address_comments.style = "delphi"`. Previously `tree-sitter-c` parsed Pascal assignments like `:= 0` as C file-scope zero initializers (W022) and misread routine headings for W030.
 - **Fix:** `library presence` reports `unknown`, not `absent`, for a body it cannot search for, and searches with a shorter anchor when relocations leave no 24-byte window. `object_text_size` counts code sections of any name, such as `_TEXT` in objects converted from Borland OMF ([#145](https://github.com/maci0/rebrew/issues/145)).
@@ -16,10 +18,10 @@
 - **Changed:** on Linux a full pytest run collects the suite once and forks its workers from that process (`--fork-workers N`, `tests/fork_workers.py`). Each xdist worker collected all 22,600 tests itself; `-n` still selects xdist, and other platforms keep it.
 - **Changed:** `make test` leaves out the tests with the highest CPU cost, listed in `tests/costly_tests.txt`. `make test-all` runs the full suite, as do the pre-push hook, `make pr-check` and CI. `tools/costly_tests.py` rewrites the list from a `pytest --record-cost` run.
 - **Changed:** tests that run Python children fork them from one preloaded process per session and hash seed (`tests/python_server.py`), and the source-tree gates share one parse of `src/rebrew` (`tests/package_scan.py`).
-- Function renames recover definitions and calls obscured by preprocessor branches that split blocks or reopen declarations.
-- Function renames preserve casts in self-wrapping object-like and function-like macros.
-- Function renames recover file-scope definitions that a preceding parse error hides after conditional branch projection.
-- Function renames preserve temporary header aliases across matching preprocessor guards.
+- **Fix:** function renames recover definitions and calls obscured by preprocessor branches that split blocks or reopen declarations.
+- **Fix:** function renames preserve casts in self-wrapping object-like and function-like macros.
+- **Fix:** function renames recover file-scope definitions that a preceding parse error hides after conditional branch projection.
+- **Fix:** function renames preserve temporary header aliases across matching preprocessor guards.
 
 ## [6.195.0] - 2026-12-29
 
