@@ -417,7 +417,6 @@ class ProjectConfig:
     compiler_profile: str = "msvc-6.0"
     compiler_command: str = "wine CL.EXE"
     compiler_runner: str = ""
-    gust_guest_root: bool = False
     execution_backend: str = ""  # Empty on programmatic configs inherits the runtime environment.
     compiler_includes: Path = field(default_factory=lambda: Path())
     compiler_libs: Path = field(default_factory=lambda: Path())
@@ -1473,9 +1472,6 @@ def load_config(
         )
     ):
         raise ConfigError(EXECUTION_BACKEND_ERROR)
-    gust_guest_root = compiler.get("gust_guest_root", False)
-    if not isinstance(gust_guest_root, bool):
-        raise ConfigError("compiler.gust_guest_root must be a boolean")
     backend_label = "compiler.execution_backend"
     # A per-machine override: a checkout shared across hosts (e.g. unshare on
     # Linux, podman on macOS) need not edit its tracked project file.
@@ -1759,7 +1755,6 @@ def load_config(
         compiler_command=compiler_command,
         compiler_runner=compiler_runner,
         execution_backend=execution_backend,
-        gust_guest_root=gust_guest_root,
         compiler_includes=compiler_includes,
         compiler_libs=compiler_libs,
         # User-facing defaults (optimization/codegen). base_cflags are always-on

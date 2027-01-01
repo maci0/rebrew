@@ -59,7 +59,6 @@ __all__ = [
     "import_registry_image",
     "in_warm_session_scope",
     "prepare_backend",
-    "prepared_rootfs",
     "record_image_tag",
     "recorded_image_id",
     "run_unshare",
@@ -772,13 +771,6 @@ def exported_rootfs(image_id: str) -> Path:
     return _image(_cache_root(), image_id)[0]
 
 
-def prepared_rootfs(tag: str, image_id: str) -> Path | None:
-    """Return a matching prepared export without contacting a container runtime."""
-    if not _admitted(image_id) or recorded_image_id(tag) != image_id:
-        return None
-    return _cache_root() / "images-v2" / image_id.removeprefix("sha256:") / "rootfs"
-
-
 def _make_removable(tree: Path) -> None:
     """Give the owner full access to every directory under *tree* (overlayfs mode-000 work dirs, read-only image dirs)."""
     for parent, directories, _ in os.walk(tree, topdown=True, followlinks=False):
@@ -1072,7 +1064,6 @@ def run_unshare(
     timeout: int,
     project_cwd: Path | None = None,
     session: list[str] | None = None,
-    private_work: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run one compiler in disposable namespaces; never fall back to Docker.
 
@@ -1083,7 +1074,7 @@ def run_unshare(
     image, session, project root, mounts and environment; with no server
     answering it runs in a fresh sandbox, as without *session*. Inside
     :func:`warm_session_scope`, compatible runs transparently reuse an
-    in-process warm sandbox pool. Private-work actions keep the fresh /work cwd.
+    in-process warm sandbox pool.
     """
     if not _admitted(image_id):
         raise UnshareError("experimental runner requires an admitted immutable image id")
@@ -1101,7 +1092,7 @@ def run_unshare(
         )
         request = _SessionRequest(key, entrypoint, tuple(args), str(project_cwd.resolve()), timeout)
         result = _run_in_session(address, request)
-    if result is None and not private_work and (pool := _WARM_SESSION_POOL.get()) is not None:
+    if result is None and (pool := _WARM_SESSION_POOL.get()) is not None:
         result = _try_run_in_warm_pool(
             pool,
             image_id,

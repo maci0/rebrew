@@ -4,10 +4,6 @@
 
 - **Fix:** `verify --jobs` controls batch precompilation as well as function verification.
 
-- **Added:** Offer eligible private staged MSVC work to a local Gust coordinator while preserving Rebrew’s unshare fallback.
-
-- **Added:** Opt in to a fixed unshare guest root for eligible staged MSVC compiles from an ordinary project checkout.
-
 ## [6.195.0] - 2026-12-29
 
 - **Fix:** Assembly provenance accepts function bodies where a target-selected branch opens a statement closed after `#endif`.

@@ -2372,8 +2372,6 @@ def _cache_key_for(
         backend_id = compiler_backend_identity(backend)
         if backend_id:
             toolchain_id += ":" + backend_id
-        if backend == "unshare" and getattr(cfg, "gust_guest_root", False):
-            toolchain_id += ":gust-guest-root-v1"
         if runner := image_runner_override(spec):
             toolchain_id += ":pe-runner=" + runner
     elif spec is not None:
@@ -2900,14 +2898,6 @@ def compile_to_obj(
                 # Same-path mounts may repeat across dirs - docker rejects
                 # duplicate -v targets.
                 mounts = list(dict.fromkeys(mounts))
-        mapped_root = None
-        if not in_place and getattr(cfg, "gust_guest_root", False):
-            mapping = _gust_project_mapping(
-                cfg.root, spec, getattr(cfg, "execution_backend", ""), all_flags, mounts
-            )
-            if mapping is not None:
-                all_flags, mounts = mapping
-                mapped_root = Path(cfg.root)
         arg_style = spec.effective_arg_style
         if arg_style == "dos":
             # DOSBox wrappers take the source first and stage their own
@@ -2948,10 +2938,6 @@ def compile_to_obj(
             execution_options: dict[str, Any] = {"execution_backend": backend} if backend else {}
             if image_receipts is not None:
                 execution_options["capture_image"] = True
-            if not in_place and backend == "unshare" and os.environ.get("GUST_REBREW_SOCKET"):
-                execution_options["gust_files"] = ((src_name,), (obj_name,))
-            if mapped_root is not None:
-                execution_options["gust_project_root"] = mapped_root
             if spec.image is None and getattr(cfg, "root", None) is not None:
                 execution_options["project_root"] = cfg.root
             tr = run_toolchain(
@@ -3198,22 +3184,6 @@ def _msvc_batch_args(prefix: list[str], sources: list[str], workdir: Path) -> li
     return command
 
 
-def _gust_project_mapping(
-    root: Path,
-    spec: ToolchainSpec,
-    backend: str,
-    flags: list[str],
-    mounts: list[tuple[str, str]],
-) -> tuple[list[str], list[tuple[str, str]]] | None:
-    if backend != "unshare":
-        return None
-    from rebrew.compiler.gust import map_project_mounts, profile_supported
-
-    if not profile_supported(spec):
-        return None
-    return map_project_mounts(Path(root), flags, mounts)
-
-
 def compile_batch_objs(
     spec: ToolchainSpec,
     src_names: list[str],
@@ -3226,7 +3196,6 @@ def compile_batch_objs(
     execution_backend: str | None = None,
     image_receipts: list[str] | None = None,
     project_root: str | Path | None = None,
-    gust_project_root: Path | None = None,
 ) -> tuple[dict[str, str], str]:
     """Compile N sources already staged in *workdir* with one container run.
 
@@ -3263,14 +3232,6 @@ def compile_batch_objs(
     # start with ``@`` (a CL response file) or ``-`` (a compiler option).
     # ``./`` keeps the same file while staying a filename, matching the
     # single-file path.  The dict keys keep the bare name.
-    if gust_project_root is not None:
-        mapping = _gust_project_mapping(
-            gust_project_root, spec, execution_backend or "", all_flags, mounts
-        )
-        if mapping is not None:
-            all_flags, mounts = mapping
-        else:
-            gust_project_root = None
     argv_srcs = [f"./{s}" if s.startswith(("@", "-")) else s for s in src_names]
     if style == "posix":
         args = all_flags + ["-c", *argv_srcs]
@@ -3286,13 +3247,6 @@ def compile_batch_objs(
         execution_options["capture_image"] = True
     if project_root is not None:
         execution_options["project_root"] = project_root
-    if gust_project_root is not None:
-        execution_options["gust_project_root"] = gust_project_root
-    if execution_backend == "unshare" and os.environ.get("GUST_REBREW_SOCKET"):
-        execution_options["gust_files"] = (
-            tuple(src_names),
-            tuple(Path(src).stem + ".obj" for src in src_names),
-        )
     try:
         tr = run_toolchain(
             spec,
@@ -3976,8 +3930,6 @@ def precompile_batch(
                 options["execution_backend"] = cfg.execution_backend
             if spec.image is None and getattr(cfg, "root", None) is not None:
                 options["project_root"] = cfg.root
-            if getattr(cfg, "gust_guest_root", False):
-                options["gust_project_root"] = cfg.root
             objs, err = compile_batch_objs(
                 spec,
                 sorted(staged),

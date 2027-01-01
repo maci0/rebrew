@@ -720,8 +720,6 @@ def compiler_config_hash(cfg: ProjectConfig) -> str:
         # so a config-level cflags/preset edit invalidates the affected
         # entries without nuking the whole cache.
     ]
-    if getattr(cfg, "gust_guest_root", False):
-        parts.append("gust-guest-root-v1")
     # NUL-joined: "|" inside a compiler_command or include path could shift a
     # field boundary and hide a real compiler change. surrogateescape, like all
     # path-text hashes here: a non-UTF-8 include dir arrives as a lone

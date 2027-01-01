@@ -2487,11 +2487,7 @@ def _prepare_workdir(run: _ToolchainRun) -> None:
         ) from exc
 
 
-def _run_unshare_compiler(
-    run: _ToolchainRun,
-    gust_files: tuple[tuple[str, ...], tuple[str, ...]] | None = None,
-    gust_project_root: Path | None = None,
-) -> RunResult:
+def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
     from rebrew.compiler.unshare import UnshareError, run_unshare
 
     spec = run.spec
@@ -2517,40 +2513,6 @@ def _run_unshare_compiler(
         )
     try:
         env = image_compile_env(spec)
-        if gust_files is not None and run.project_cwd is None and run.session is None:
-            from rebrew.compiler.gust import profile_supported, project_sdk, try_compile
-            from rebrew.compiler.unshare import prepared_rootfs
-
-            if profile_supported(spec) and os.environ.get("GUST_REBREW_SOCKET"):
-                sources, outputs = gust_files
-                sdk = None
-                if run.mounts and spec.image is not None:
-                    sdk = project_sdk(
-                        run.mounts,
-                        env.get("INCLUDE", ""),
-                        prepared_rootfs(spec.image, admitted),
-                        gust_project_root,
-                    )
-                if run.mounts and sdk is None:
-                    logging.getLogger(__name__).debug(
-                        "Gust compile remains local: mounts or prepared SDK were not admitted"
-                    )
-                else:
-                    remote = try_compile(
-                        profile=spec.name,
-                        image=admitted,
-                        runner=image_pe_runner(spec),
-                        argv=run.args,
-                        workdir=run.workdir,
-                        timeout=run.timeout,
-                        sources=sources,
-                        outputs=outputs,
-                        epoch=env.get("SOURCE_DATE_EPOCH"),
-                        sdk=sdk,
-                        project_root=gust_project_root,
-                    )
-                    if remote is not None:
-                        return RunResult(*remote, backend="unshare", image_id=admitted)
         run.workdir.mkdir(parents=True, exist_ok=True)
         entrypoint = spec.image_entrypoint
         args = run.args
@@ -2563,9 +2525,6 @@ def _run_unshare_compiler(
             tool_exe = "BCC32.EXE" if spec.family == "borland" else "CL.EXE"
             entrypoint = "/usr/local/bin/wibo"
             args = [(PurePosixPath(spec.tool_root) / tool_exe).as_posix(), *run.args]
-        namespace_options: dict[str, Any] = (
-            {"private_work": True} if gust_project_root is not None else {}
-        )
         result = run_unshare(
             admitted,
             args,
@@ -2576,7 +2535,6 @@ def _run_unshare_compiler(
             timeout=run.timeout,
             project_cwd=run.project_cwd,
             session=run.session,
-            **namespace_options,
         )
     except (UnshareError, ConfigError, OSError) as exc:
         raise ToolchainError(str(exc), kind="invocation", name=spec.name) from exc
@@ -2818,8 +2776,6 @@ def run_toolchain(
     capture_image: bool = False,
     session: list[str] | None = None,
     project_root: str | Path | None = None,
-    gust_files: tuple[tuple[str, ...], tuple[str, ...]] | None = None,
-    gust_project_root: Path | None = None,
 ) -> RunResult:
     """Invoke a toolchain's compiler on the local backend.
 
@@ -2877,8 +2833,6 @@ def run_toolchain(
             in a warm sandbox (:func:`rebrew.compiler.unshare.run_unshare`).
         project_root: Project root used to resolve relative ``host_path``
             entries in native toolchain overlays.
-        gust_files: Declared staged source and object names for a compile-only Gust offer.
-        gust_project_root: Local root behind the fixed guest mount for this compile.
 
     Raises:
         ToolchainError: withdrawn profile (``kind="validation"``), bad
@@ -2912,7 +2866,7 @@ def run_toolchain(
     if execution_backend == "host":
         return _run_host_compiler(run)
     if execution_backend == "unshare":
-        return _run_unshare_compiler(run, gust_files, gust_project_root)
+        return _run_unshare_compiler(run)
     if spec.image is not None:
         return _run_container_compiler(run)
     backend = container_backend(execution_backend)
