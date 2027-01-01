@@ -82,21 +82,14 @@ def load_manifest(root: Path, path: Path) -> Manifest:
         values = data.get(key)
         if not isinstance(values, list) or any(not isinstance(v, str) for v in values):
             raise VendorError(f"{path}: {key} must be a list of relative paths")
-        for value in values:
-            _relative(value)
-        if len(values) != len(set(values)):
+        # Compare normalized paths: `a//b` and `a/./b` name one file.
+        if len(values) != len({_relative(value) for value in values}):
             raise VendorError(f"{path}: {key} contains duplicate paths")
     if not data["files"]:
         raise VendorError(f"{path}: files must be nonempty")
-    # files/patches are stored NFC-normalized (via _relative), matching
-    # the checksum/inventory comparisons that normalize on read; storing
-    # the raw strings would keep an NFD spelling distinct from the NFC
-    # name the inventory walks off disk. The duplicate check above ran
-    # on raw strings, so spellings that collapse under _relative
-    # (`a//b`, `a/./b` -> `a/b`) must be re-checked here.
+    # Stored NFC-normalized, matching the checksum and inventory comparisons
+    # that normalize on read.
     files = tuple(_relative(value).as_posix() for value in data["files"])
-    if len(files) != len(set(files)):
-        raise VendorError(f"{path}: files contains duplicate paths")
     return Manifest(
         path=path,
         root=root,

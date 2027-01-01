@@ -104,6 +104,7 @@ def test_mutated_seeds_keep_the_documented_verdict_shape(data: bytes) -> None:  
 
 @settings(max_examples=60, deadline=None)
 @given(_MANIFEST)
+@example(_manifest(["lib.c"], ["a//b", "a/./b"], pristine="lib.c", output="lib.c"))
 def test_drawn_manifests_keep_root_containment(data: bytes) -> None:  # type: ignore[misc]
     """Realistic manifests: accepted ones stay inside root, NFC, pair-equal."""
     _run_one_input(data)

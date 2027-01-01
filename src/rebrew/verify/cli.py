@@ -3708,6 +3708,7 @@ def run_verification(
                 _batch_objs = precompile_batch(
                     cfg,
                     entries_to_verify,
+                    jobs=effective_jobs,
                     cache=compile_cache,
                     context=context,
                     lasting=batch_dirs,
@@ -3718,6 +3719,7 @@ def run_verification(
                     _batch_objs = precompile_batch(
                         cfg,
                         entries_to_verify,
+                        jobs=effective_jobs,
                         cache=compile_cache,
                         context=context,
                         lasting=batch_dirs,

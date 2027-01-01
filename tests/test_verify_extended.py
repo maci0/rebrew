@@ -2446,6 +2446,34 @@ class TestRunVerification:
         assert all(r["passed"] is True for r in results)
         assert len(deferred) == 2
 
+    @pytest.mark.parametrize("json_output", [False, True])
+    @pytest.mark.parametrize(("jobs", "expected"), [(2, 2), (80, 3), (0, 1)])
+    def test_passes_effective_jobs_to_precompile(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        json_output: bool,
+        jobs: int,
+        expected: int,
+    ) -> None:
+        from rebrew.verify.cli import run_verification
+
+        self._patch(monkeypatch, {})
+        observed: list[int] = []
+
+        def batch(*_args: Any, jobs: int, **_kwargs: Any) -> dict[int, str]:
+            observed.append(jobs)
+            return {}
+
+        monkeypatch.setattr("rebrew.compiler.compile.precompile_batch", batch)
+        entries = [_ann(0x1000 + index) for index in range(3)]
+        passed, *_ = run_verification(
+            entries, _cfg(tmp_path), jobs=jobs, total=3, cached_count=0, json_output=json_output
+        )
+
+        assert passed == 3
+        assert observed == [expected]
+
     def test_counts_reach_the_parent_from_the_total_to_the_last_function(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

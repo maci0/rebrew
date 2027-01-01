@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- **Fix:** `verify --jobs` sets the number of workers that compile batches, not only those that compare functions.
+- **Performance:** `verify` splits compile batches only as far as needed to fill the workers, so projects with many flag groups start the compiler less often.
+- **Fix:** `library vendor` rejects a manifest that lists one patch under two spellings, such as `a//b` and `a/./b`. It applied the patch twice.
+
 ## [6.196.0] - 2027-01-01
 
 - **Fix:** Delphi `pascal_syntax` skips compiler directives (`{$...}`, `(*$...*)`) between a routine heading's semicolon and its body opener (`var`/`const`/`begin`/`procedure`) while keeping directives before an anchor as barriers, indexes top-level single-variable `var`/`threadvar` declarations for `DATA` anchors, and indexes `program Name;` headers for `.dpr` entry-point anchors.
