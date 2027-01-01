@@ -42,7 +42,7 @@ lazy from pathlib import Path
 lazy from typing import Any, Literal, NoReturn, get_args
 
 import typer
-from typer.core import TyperGroup
+from typer.core import HAS_RICH, TyperCommand, TyperGroup
 lazy from typer._click import globals as typer_click_globals
 lazy from typer._click.core import Command as TyperBaseCommand
 lazy from typer._click.core import Context as TyperContext
@@ -2204,6 +2204,16 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
         original_format_help = cmd.format_help
 
         def _format_help_with_rich(ctx: TyperContext, formatter: Any) -> None:
+            # Typer's standard Rich path would import rich_utils just to
+            # dispatch back to Rebrew's formatter.
+            if (
+                HAS_RICH
+                and getattr(original_format_help, "__func__", None)
+                in (TyperCommand.format_help, TyperGroup.format_help)
+                and getattr(cmd, "rich_markup_mode", None) is not None
+            ):
+                _format_help_page(obj=cmd, ctx=ctx, markup_mode=None)
+                return
             _configure_rich_utils()
             original_format_help(ctx, formatter)
 

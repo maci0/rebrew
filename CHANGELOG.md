@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Performance:** CLI help renders directly without loading Typer's Rich formatter.
+
 ## [6.196.1] - 2027-01-01
 
 - **Fix:** `verify --jobs` sets the number of workers that compile batches, not only those that compare functions.
