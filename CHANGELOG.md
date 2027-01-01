@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Fix:** Delphi `pascal_syntax` skips compiler directives (`{$...}`, `(*$...*)`) between a routine heading's semicolon and its body opener (`var`/`const`/`begin`/`procedure`) while keeping directives before an anchor as barriers, indexes top-level single-variable `var`/`threadvar` declarations for `DATA` anchors, and indexes `program Name;` headers for `.dpr` entry-point anchors.
+- **Fix:** `rebrew lint` skips C/C++ syntax checks (W020, W021, W022, W023, W024, W025, W037, E023 and C function-definition scans) on Pascal sources (`.pas`, `.pp`, `.dpr`, `.dpk`, `.lpr`) and targets configured with `address_comments.style = "delphi"`. Previously `tree-sitter-c` parsed Pascal assignments like `:= 0` as C file-scope zero initializers (W022) and misread routine headings for W030.
 
 ## [6.195.0] - 2026-12-29
 

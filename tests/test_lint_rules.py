@@ -207,3 +207,218 @@ class TestLazyMetadataEntriesWarns:
         with caplog.at_level(logging.WARNING, logger="rebrew.lint.source_rules"):
             assert lazy_metadata_entries(cfg, tmp_path / "x.c") is None
         assert "metadata rows unavailable" in caplog.text
+
+
+class TestNonCSourceLint:
+    """C/C++ syntax checks must not misparse Pascal or other non-C sources."""
+
+    def test_pascal_zero_assignment_does_not_trigger_W022_or_W030(self, tmp_path: Path) -> None:
+        from rebrew.lint.source_rules import lint_file
+        from rebrew.metadata.functions import save_metadata
+
+        save_metadata(
+            tmp_path,
+            {
+                ("MAIN", 0x1000): {
+                    "file": "UNIT1.PAS",
+                    "name": "FirstProc",
+                    "symbol": "FirstProc",
+                    "kind": "FUNCTION",
+                    "status": "EXACT",
+                    "size": 16,
+                },
+                ("MAIN", 0x2000): {
+                    "file": "UNIT1.PAS",
+                    "name": "SecondProc",
+                    "symbol": "SecondProc",
+                    "kind": "FUNCTION",
+                    "status": "EXACT",
+                    "size": 16,
+                },
+            },
+        )
+        pas = tmp_path / "UNIT1.PAS"
+        pas.write_text(
+            "unit Unit1;\n"
+            "interface\n"
+            "procedure SecondProc;\n"
+            "procedure FirstProc;\n"
+            "implementation\n"
+            "procedure FirstProc;\n"
+            "begin\n"
+            "  Total := 0;\n"
+            "end;\n"
+            "procedure SecondProc;\n"
+            "begin\n"
+            "  Count := 0;\n"
+            "end;\n"
+            "end.\n",
+            encoding="utf-8",
+        )
+        cfg = cast(
+            "ProjectConfig",
+            SimpleNamespace(
+                root=tmp_path,
+                metadata_dir=tmp_path,
+                module="MAIN",
+                target_modules={"MAIN"},
+                library_modules=set(),
+                cflags="-$S-",
+                base_cflags="",
+                lint_brace_style="new_line",
+                lint_indent_style="spaces",
+                lint_naming_convention="snake_case",
+                lint_max_line_length=120,
+            ),
+        )
+        res = lint_file(pas, cfg=cfg, pedantic=True)
+        assert res.errors == []
+        codes = {code for _, code, _ in res.warnings}
+        assert "W022" not in codes
+        assert "W023" not in codes
+        assert "W024" not in codes
+        assert "W025" not in codes
+        assert "W030" not in codes
+
+    def test_pascal_keeps_language_agnostic_style_checks(self, tmp_path: Path) -> None:
+        from rebrew.lint.source_rules import lint_file
+        from rebrew.metadata.functions import save_metadata
+
+        save_metadata(
+            tmp_path,
+            {
+                ("MAIN", 0x1000): {
+                    "file": "UNIT2.PAS",
+                    "name": "DoWork",
+                    "symbol": "DoWork",
+                    "kind": "FUNCTION",
+                    "status": "EXACT",
+                    "size": 16,
+                },
+            },
+        )
+        pas = tmp_path / "UNIT2.PAS"
+        pas.write_text(
+            "unit Unit2;\n"
+            "implementation\n"
+            "procedure DoWork;\n"
+            "begin\n"
+            "\tValue := 0; { brace comment }\n"
+            "end;\n"
+            "end.\n",
+            encoding="utf-8",
+        )
+        cfg = cast(
+            "ProjectConfig",
+            SimpleNamespace(
+                root=tmp_path,
+                metadata_dir=tmp_path,
+                module="MAIN",
+                target_modules={"MAIN"},
+                library_modules=set(),
+                cflags="-$S-",
+                base_cflags="",
+                lint_brace_style="new_line",
+                lint_indent_style="spaces",
+                lint_naming_convention="snake_case",
+                lint_max_line_length=120,
+            ),
+        )
+        res = lint_file(pas, cfg=cfg)
+        codes = {code for _, code, _ in res.warnings}
+        assert "W026" in codes
+        assert "W022" not in codes
+        assert "W024" not in codes
+        assert "W025" not in codes
+
+    def test_delphi_address_comment_style_skips_c_rules(self, tmp_path: Path) -> None:
+        from rebrew.lint.source_rules import lint_file
+        from rebrew.metadata.functions import save_metadata
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            "[project]\n"
+            'default_target = "main"\n'
+            "[project.address_comments]\n"
+            'style = "delphi"\n'
+            "[targets.main]\n"
+            'binary = "game.exe"\n'
+            'reversed_dir = "."\n'
+            'module = "MAIN"\n',
+            encoding="utf-8",
+        )
+        save_metadata(
+            tmp_path,
+            {
+                ("MAIN", 0x1000): {
+                    "file": "unit3.src",
+                    "name": "ResetAll",
+                    "symbol": "ResetAll",
+                    "kind": "FUNCTION",
+                    "status": "EXACT",
+                    "size": 16,
+                },
+            },
+        )
+        src = tmp_path / "unit3.src"
+        src.write_text(
+            "unit Unit3;\n"
+            "implementation\n"
+            "{ ADDRESS: MAIN 0x00001000 }\n"
+            "procedure ResetAll;\n"
+            "begin\n"
+            "  Count := 0;\n"
+            "end;\n"
+            "end.\n",
+            encoding="utf-8",
+        )
+        res = lint_file(src)
+        assert res.errors == []
+        assert not any(code == "W022" for _, code, _ in res.warnings)
+
+    def test_c_file_still_triggers_W022(self, tmp_path: Path) -> None:
+        from rebrew.lint.source_rules import lint_file
+        from rebrew.metadata.functions import save_metadata
+
+        save_metadata(
+            tmp_path,
+            {
+                ("MAIN", 0x1000): {
+                    "file": "a.c",
+                    "name": "foo",
+                    "symbol": "_foo",
+                    "kind": "FUNCTION",
+                    "status": "EXACT",
+                    "size": 16,
+                },
+            },
+        )
+        c_file = tmp_path / "a.c"
+        c_file.write_text(
+            "int g_zero = 0;\n/* ADDRESS: MAIN 0x00001000 */\nint foo(void) { return g_zero; }\n",
+            encoding="utf-8",
+        )
+        res = lint_file(c_file)
+        assert any(code == "W022" for _, code, _ in res.warnings)
+
+    def test_configured_suffix_keeps_c_rules(self, tmp_path: Path) -> None:
+        """A project may name its C sources ``.src``; only Pascal opts out."""
+        from rebrew.lint.source_rules import lint_file
+        from rebrew.metadata.functions import save_metadata
+
+        save_metadata(
+            tmp_path,
+            {
+                ("MAIN", 0x1000): {
+                    "file": "a.src",
+                    "name": "foo",
+                    "symbol": "_foo",
+                    "kind": "FUNCTION",
+                    "status": "EXACT",
+                    "size": 16,
+                },
+            },
+        )
+        source = tmp_path / "a.src"
+        source.write_text("int g_zero = 0;\nint foo(void) { return g_zero; }\n", encoding="utf-8")
+        res = lint_file(source)
+        assert any(code == "W022" for _, code, _ in res.warnings)
