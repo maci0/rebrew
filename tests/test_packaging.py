@@ -2111,7 +2111,7 @@ class TestUserFacingDocPointers:
     """
 
     #: A full GitHub URL opens anywhere, so only a bare path is a pointer.
-    _POINTER = re.compile(r"(?<!/main/)docs/[A-Za-z0-9_.-]+\.md")
+    _POINTER = re.compile(r"(?<!/main/)docs/[A-Za-z0-9_./-]+\.md")
 
     @staticmethod
     def _user_facing_strings(path: Path) -> Iterator[tuple[int, str]]:

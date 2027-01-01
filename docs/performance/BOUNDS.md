@@ -1,7 +1,7 @@
 # Limits on binary comparison and linkage work
 
-These bounds cover specific operations in [binary comparison](../src/rebrew/binary/gate.py)
-and [contract audits](../src/rebrew/source/contracts.py). CPU cycles and
+These bounds cover specific operations in [binary comparison](../../src/rebrew/binary/gate.py)
+and [contract audits](../../src/rebrew/source/contracts.py). CPU cycles and
 total resident memory also depend on the interpreter, allocator, caches,
 OS and hardware. The bounds imply no universal optimum for those costs.
 
@@ -34,7 +34,7 @@ and leave at most ceil(k/2) candidates. One candidate ends the search.
   the contiguous buffer directly. A constant number of live descriptors
   and indices still costs memory.
 
-[Probe tests](../tests/test_binary_gate.py) exercise every offset for
+[Probe tests](../../tests/test_binary_gate.py) exercise every offset for
 N = 1 through 65 and 127 through 129, for equal lengths and either
 length ordering. They check buffer identity, total requested length and
 the exact maximum number of probes. A separate property test uses a
@@ -62,13 +62,13 @@ the nonstatic scan. All-static groups skip offset comparisons. The
 linkage decision is O(s + e) time with O(1) extra words beyond the
 group. Other phases, including reporting and sorting, have separate costs.
 
-[Offset tests](../tests/test_source_contracts.py) count reads through
+[Offset tests](../../tests/test_source_contracts.py) count reads through
 the public audit. With s = e = 128 the baseline read 16,512 offsets,
 the candidate 256. With s = e = 1 both read two.
 
 ## Measurements
 
-[Recorded samples](PERFORMANCE_BOUNDS.json) compare `259aba3a7` with
+[Recorded samples](BOUNDS.json) compare `259aba3a7` with
 the binary change in `b5cf4cec1` and the audit change in `49a953290`.
 Each size used one worker per version, one untimed warm-up for CPU,
 nine timed calls and a separate traced-heap call. The first wall time
@@ -135,13 +135,13 @@ taskset -c 3 .venv/bin/python tools/bench_scaling.py --base "$base" \
   --revision 259aba3a7 --cases early late >build/bounds-drift.json
 taskset -c 2 .venv/bin/python tools/bench_scaling.py --base "$base" \
   --revision 259aba3a7 --cases linkage contracts >build/bounds-audit.json
-.venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_BOUNDS.json build/performance-bounds.html
+.venv/bin/python tools/plot_scaling.py docs/performance/BOUNDS.json build/performance-bounds.html
 make test-one T='tests/test_binary_gate.py tests/test_source_contracts.py tests/test_bench_scaling.py' FLAGS=-q
 ```
 
 For the cumulative check, construct `a = b"0" * 10_000_000` and
 `b = a[:-1] + b"1"` once per worker. Warm up once and compare the
 same pair 10,000 times, counting results with a mismatch at 9,999,999.
-For Guild use the [same scratch directory and digest procedure](PERFORMANCE_ACTIONS.md#type-contract-audits)
+For Guild use the [same scratch directory and digest procedure](ACTIONS.md#type-contract-audits)
 for both builds. To reproduce the list count, record `len(sites)` and
 `len(groups)` immediately after grouping in a separate untimed run.

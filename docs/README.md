@@ -11,7 +11,6 @@ setup and first-run errors. [Workflow](WORKFLOW.md): daily matching, multiple ta
 - [CLI migration](CLI_MIGRATION.md) · routes renamed in the October 2026 reorganization
 - [Configuration](CONFIG.md) · `rebrew-project.toml` and environment variables
 - [Toolchains](TOOLCHAIN.md) · compiler profiles, image builds, and execution backends
-- [decomp.me compilers](DECOMPME_COMPILERS.md) · compiler inventory and snippet research
 - [SDK media](SDK_MEDIA.md) · provenance and checksums for DirectX and Platform SDK media
 - [Xtensa](XTENSA.md) · ELF, XCC linking, and disassembly
 
@@ -40,16 +39,13 @@ setup and first-run errors. [Workflow](WORKFLOW.md): daily matching, multiple ta
 ## Contributing
 
 - [Contributor setup](../CONTRIBUTING.md) · prerequisites, tests, and releasing
+- [Contributor guides](contributing/README.md) · code and test conventions, CLI commands, CI, composition, and documentation
 - [Architecture](ARCHITECTURE.md) and [principles](PRINCIPLES.md) · module map, data flow, and invariants
-- [Repository rules](../AGENTS.md), [development](DEVELOPMENT.md), [adding a command](ADDING_A_COMMAND.md), and [documentation style](STYLE.md) · code and test conventions, CLI checks, and generated docs
-- [CI](CI.md) · required checks and project verification
-- [Cordis](CORDIS.md) and [tutorial](CORDIS_TUTORIAL.md) · component composition, provider replacement, and teardown
-- [Security policy](../SECURITY.md), [threat model](THREAT_MODEL.md), and [defensive patterns](DEFENSIVE_PATTERNS.md)
-- [Performance](PERFORMANCE.md) · measurement log and retained optimizations
+- [Security policy](../SECURITY.md) and [threat model](THREAT_MODEL.md) ([review log](THREAT_MODEL_REVIEWS.md))
 
-## Decisions, proposals, and research
+## Decisions, evidence, and history
 
-- [Architecture decisions](adr/README.md) and [product requirements](prd/README.md) · decisions, design scope, and implementation status
-- [Requests for comments](rfc/README.md) · proposals and their outcomes
-- [Roadmap](ROADMAP.md) and [Guild findings](IDEAS-GUILD.md) · proposals and campaign evidence
+- [Architecture decisions](adr/README.md), [product requirements](prd/README.md), and [requests for comments](rfc/README.md)
+- [Performance log](PERFORMANCE.md) · measurements and retained optimizations, with [studies and raw data](performance/README.md)
+- [Research](research/README.md) · roadmap, campaign findings, and compiler inventory
 - [Changelog](../CHANGELOG.md) · release history

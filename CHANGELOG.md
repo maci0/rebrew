@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- **Docs:** Contributor guides moved to `docs/contributing/`, the roadmap and campaign findings to `docs/research/`, and performance studies and data to `docs/performance/`. The threat model's dated review passes are in `docs/THREAT_MODEL_REVIEWS.md`. Reference pages directly in `docs/` keep their paths.
+
 ## [6.195.0] - 2026-12-29
 
 - **Fix:** Assembly provenance accepts function bodies where a target-selected branch opens a statement closed after `#endif`.

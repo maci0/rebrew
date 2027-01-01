@@ -5,7 +5,7 @@ Direct Python calls to a typer callback (the unit-test convention) leak
 Path, not the declared default.  Two real bugs came from this: a truthy
 ``--sweep-toolchain`` leaking into ``match``'s watch re-test, and ``rebrew
 init`` crashing on a leaked ``--link-tools-from``.  These tests pin the
-convention documented in docs/DEVELOPMENT.md:
+convention documented in docs/contributing/DEVELOPMENT.md:
 
 - callbacks called directly guard new options with ``option_default()``;
 - closures re-entering a callback forward every CLI param explicitly.

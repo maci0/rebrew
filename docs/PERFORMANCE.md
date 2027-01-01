@@ -5,7 +5,7 @@ Rebrew hot-path measurements, retained optimizations, and rejected experiments.
 - [Instruction counts of every command after 6.181.1](#instruction-counts-of-every-command-after-61811)
 - [Per-target data-scan role caches after 6.180.0](#per-target-data-scan-role-caches-after-61800)
 - [Warm data list, todo and all-target status after 6.160.0](#warm-data-list-todo-and-all-target-status-after-61600)
-- [Scaling study after 6.158.0](PERFORMANCE_SCALING.md)
+- [Scaling study after 6.158.0](performance/SCALING.md)
 - [Whole-repository review of 6.99.0](#whole-repository-review-of-6990)
 - [Whole-repository review of 6.95.0](#whole-repository-review-of-6950)
 - [Guild command measurements](#guild-command-review-post-6940)
@@ -26,7 +26,7 @@ instructions (`instructions:u`) of the whole process tree, which depend little o
 the load of a shared host. Wall time and peak RSS are recorded as context. Host:
 Ryzen 9 9950X, Linux 7.3.10-1-cachyos, CPython 3.15.3, inside an Ubuntu container
 limited to 12 CPUs and 32 GiB. Workload: commands of
-[`PERFORMANCE_GUILD_COMMANDS.tsv`](PERFORMANCE_GUILD_COMMANDS.tsv) on a copy of
+[`performance/GUILD_COMMANDS.tsv`](performance/GUILD_COMMANDS.tsv) on a copy of
 guild-rebrew per side, counted once with warm caches.
 
 Of 194 commands, 192 exit with the same code on both sides. They total 1,896
@@ -83,7 +83,7 @@ then render the committed record as an offline page with charts and flamegraphs:
 python tools/instruction_sweep.py --side base $BASE $PB --side new $NEW $PN --warmups 2 > sweep.json
 python tools/instruction_scaling.py --side base $BASE --side new $NEW > scaling.json
 python tools/instruction_profile.py --tree $NEW --project $PN --period 1000000 --folded new.folded -- lint --json
-python tools/plot_instructions.py docs/PERFORMANCE_INSTRUCTIONS.json instructions.html
+python tools/plot_instructions.py docs/performance/INSTRUCTIONS.json instructions.html
 ```
 
 Parallel sweep commands share the caches of one project and can evict each other.
@@ -228,7 +228,7 @@ production cache hit rates are unknown.
 
 | Surface | Entry points and scale |
 | --- | --- |
-| CLI, Python libraries, and plugins | At `c3b9b936`, the CLI reference records 217 leaf commands and 34 groups, including the root. The [Guild ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers the earlier command set. This pass sampled fresh CLI startup, status, Win16 comparison, metadata storage, format parsing and coverage. It inspected the discovery, source, catalog, build, verification, matching, proof and Ghidra/BinSync boundaries. |
+| CLI, Python libraries, and plugins | At `c3b9b936`, the CLI reference records 217 leaf commands and 34 groups, including the root. The [Guild ledger](performance/GUILD_COMMANDS.tsv) covers the earlier command set. This pass sampled fresh CLI startup, status, Win16 comparison, metadata storage, format parsing and coverage. It inspected the discovery, source, catalog, build, verification, matching, proof and Ghidra/BinSync boundaries. |
 | Dashboard and report delivery | `coverage serve` HTML, deferred JS, favicon, bootstrap, summary, paging, filters, history, globals and health. `coverage report` renders portable, script-free HTML and compressed sidecars. The portable fixture has 6,335 functions and 8,000 globals. Browser runs start with 100 rows and append 25 (25-row slices; shrinks as the live table grows). |
 | Python operations | `ops call` and `ops serve` share 47 operations. Local handler replay drives `call_references` on the checked-in 129,350-byte PE and checks 198 results. |
 | Compilation and integrations | CMake and objdiff drivers, local compiler profiles, Docker/Podman/unshare, remote compile, metadata TOML/SQLite and optional PostgreSQL, Ghidra/BinSync, and optional model seeding. The Linux C namespace helper was built with the host compiler. There is no native GUI. |
@@ -426,7 +426,7 @@ passed. Existing tests and telemetry were retained.
 ## Whole-repository review of 6.95.0
 
 Baseline `65485d66` (6.95.0). Its CLI schema listed 211 leaf commands. The
-[Guild command ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers leaf and
+[Guild command ledger](performance/GUILD_COMMANDS.tsv) covers leaf and
 group routes, including previews, refusals and dependencies that blocked
 execution. This pass used the ledger's disposable Guild project at
 `3505929c0`: 5,166 C files, a 2,850,888-byte PE target, a 31,203,863-byte
@@ -595,7 +595,7 @@ UV_OFFLINE=1 make build verify-dist sdist-check smoke-wheel build-repro sbom
 
 ## Guild command review (post-6.94.0)
 
-The [historical Guild command ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers
+The [historical Guild command ledger](performance/GUILD_COMMANDS.tsv) covers
 all 245 schema routes at `65485d66`. The root and 33 other groups ran their help pages. Of 211
 leaf commands, 202 exercised a callback. In the recorded scenarios 150
 exited zero, 14 returned exit 1, and 38 refused the input or failed. Nine
@@ -604,7 +604,7 @@ watcher or persistent compiler requirements are recorded individually.
 An exit-zero preview measures planning; an exit-1 comparison or conflict
 measures the path to that outcome. Neither certifies a successful write or
 compile. A failed compile produced a non-finite score that the JSON
-encoder rejected in the [`match toolchains --json` run](PERFORMANCE_GUILD_COMMANDS.tsv#L165).
+encoder rejected in the [`match toolchains --json` run](performance/GUILD_COMMANDS.tsv#L165).
 
 The disposable local clone was at `3505929c08b81b794a38fb8581d2d4d462d9b8ee`.
 Its default target was the 2,850,888-byte `Europa1400Gold_TL.exe`, with
@@ -743,7 +743,7 @@ order and excludes declarations nested in initializers.
 ## Report rendering, status and the release API check (post-6.94.0)
 
 The CLI schema at `ce6d26a5` accounted for all 245 routes in the
-[offline command and help ledger](PERFORMANCE_COMMANDS.tsv).
+[offline command and help ledger](performance/COMMANDS.tsv).
 Every route's help exited successfully in a fresh process without networking.
 The 20 workloads in `tools/bench_hotpaths.py` and ten workloads in the five
 `tools/bench_perf10_*.py` runners exercised the Python command kernels.
@@ -922,7 +922,7 @@ queue, install and end-to-end timings were unavailable.
 Working tree `ce6d26a5`, earlier performance changes included. All 245
 registered routes, root included, printed help and exited successfully in
 fresh processes with networking disabled. The
-[command ledger](PERFORMANCE_COMMANDS.tsv) covers every route; 31 are group
+[command ledger](performance/COMMANDS.tsv) covers every route; 31 are group
 landing pages. It counts callbacks for `rebrew`, `rebrew binary extract` and
 `rebrew metadata`, which the Guild ledger classifies as group help. Python
 monitoring recorded 6,053 completed calls to 200 distinct callback bodies
@@ -3317,7 +3317,7 @@ above).
 comparing exit codes and parsed JSON after recursively removing
 `timestamp` keys. JSON formatting and key order are ignored; non-JSON output
 is compared verbatim. It neither proves raw byte identity nor covers
-invocations outside that list. See [CI.md](CI.md).
+invocations outside that list. See [CI.md](contributing/CI.md).
 
 It also runs each of its 34 mutating commands (`source register`,
 `source document-unmatched`, `build link-stubs`, both `skeleton` forms, `coverage export`, `coverage import-history`, `export symbols`,

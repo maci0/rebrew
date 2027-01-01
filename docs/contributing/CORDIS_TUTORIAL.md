@@ -18,7 +18,7 @@ Typer registrations through `CliComponent` under the same ownership rule.
 
 Create the example directory with `mkdir -p .scratch`.
 
-From an installed contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-clean-clone)),
+From an installed contributor checkout ([setup](../../CONTRIBUTING.md#bootstrap-clean-clone)),
 save this block as `.scratch/rebrew_cordis_demo.py` and run:
 
 ```bash
@@ -147,7 +147,7 @@ events: mounted:Hello -> unmounted:Hello -> mounted:Welcome back -> unmounted:We
 
 The declarations express the dependency graph; the host never calls the
 command's `apply()` by hand. A scope never deactivates the command when its
-provider goes away ([ADR 037](adr/037-no-service-withdrawal.md)), so replacing
+provider goes away ([ADR 037](../adr/037-no-service-withdrawal.md)), so replacing
 a provider means closing the scopes involved and registering again. See
 [lifecycle and ownership](CORDIS.md#lifecycle-and-ownership).
 
@@ -290,7 +290,7 @@ Failing cleanup callbacks, cancellation, startup rollback:
 
 ## Check the examples in CI
 
-[`test_cordis_docs.py`](../tests/test_cordis_docs.py) runs every Python block
+[`test_cordis_docs.py`](../../tests/test_cordis_docs.py) runs every Python block
 on this page and compares stdout with its transcript:
 
 ```bash

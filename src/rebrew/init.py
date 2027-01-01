@@ -1455,7 +1455,7 @@ def main(
     toml_path = cwd / "rebrew-project.toml"
 
     # Direct main() calls (unit tests) leak typer.OptionInfo for omitted
-    # params (docs/DEVELOPMENT.md); normalize to the declared default.
+    # params (docs/contributing/DEVELOPMENT.md); normalize to the declared default.
     toolchain_dir = option_default(toolchain_dir, None)
     binary_name = option_default(binary_name, "program.exe")
     compiler_profile = option_default(compiler_profile, "msvc-6.0")

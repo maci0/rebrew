@@ -153,7 +153,12 @@ _UV_RESOLVING_RE = re.compile(
 )
 
 # Files whose prose tells a contributor which sibling resembl tag to clone.
-_RESEMBL_TAG_DOCS = ("README.md", "CONTRIBUTING.md", "docs/CI.md", "docs/DEVELOPMENT.md")
+_RESEMBL_TAG_DOCS = (
+    "README.md",
+    "CONTRIBUTING.md",
+    "docs/contributing/CI.md",
+    "docs/contributing/DEVELOPMENT.md",
+)
 # The tag can sit a few lines below the line naming resembl, since the prose
 # wraps mid-sentence ("a sibling `resembl` checkout at" / "`../resembl` (tag
 # `v3.1.0`, matching CI ...)").
@@ -917,7 +922,7 @@ class TestCiPins:
             )
 
     def test_documented_required_checks_match_the_workflow(self) -> None:
-        """The merge-gate table in docs/CI.md lists the jobs ci.yml defines.
+        """The merge-gate table in docs/contributing/CI.md lists the jobs ci.yml defines.
 
         Branch protection cannot be set from the tree, so the list of contexts
         a `main` rule has to name lives in the docs. A job the table omits is
@@ -928,14 +933,14 @@ class TestCiPins:
         """
 
         section = (
-            _repo_text(ROOT / "docs" / "CI.md")
+            _repo_text(ROOT / "docs" / "contributing" / "CI.md")
             .split("## Required status checks", 1)[1]
             .split("\n## ", 1)[0]
         )
         documented = set(re.findall(r"(?m)^\| `([a-z0-9-]+)` \|", section))
         jobs = set(_ci_yml()["jobs"])
         assert documented == jobs, (
-            f"docs/CI.md names {sorted(documented)}, ci.yml defines {sorted(jobs)}"
+            f"docs/contributing/CI.md names {sorted(documented)}, ci.yml defines {sorted(jobs)}"
         )
 
     def test_hermetic_jobs_pin_exact_python_patch(self) -> None:
@@ -6666,7 +6671,7 @@ unshare() {
     def test_skill_command_validator_runs_in_the_check_gate(self) -> None:
         """The SKILL.md flag validator must run where `make check` and CI run it.
 
-        docs/STYLE.md names `tools/validate_skill_commands.py` as a drift gate, but
+        docs/contributing/STYLE.md names `tools/validate_skill_commands.py` as a drift gate, but
         the hook sat in the `manual` stage, which no documented command
         invokes: `make check`, `make pr-check` and the CI pre-commit job all
         skipped it, so a flag a skill documents and the CLI no longer accepts
@@ -7533,13 +7538,13 @@ unshare() {
         """
         pin = _python_version_text().strip()
         for rel in (
-            "docs/STYLE.md",
-            "docs/DEVELOPMENT.md",
-            "docs/ADDING_A_COMMAND.md",
+            "docs/contributing/STYLE.md",
+            "docs/contributing/DEVELOPMENT.md",
+            "docs/contributing/ADDING_A_COMMAND.md",
             "docs/PERFORMANCE.md",
             "docs/FLIRT_SIGNATURES.md",
-            "docs/CORDIS.md",
-            "docs/CORDIS_TUTORIAL.md",
+            "docs/contributing/CORDIS.md",
+            "docs/contributing/CORDIS_TUTORIAL.md",
             "docs/TOOLCHAIN.md",
             "tools/bench_hotpaths.py",
             "tools/bench_source_scans.py",
@@ -7800,11 +7805,11 @@ unshare() {
         assert "make clang-format-check" in lint_job
         assert "make clang-tidy-check" in lint_job
         assert "make c-compile-cost" in lint_job
-        # docs/CI.md must not promise clang tools in the pre-commit job
+        # docs/contributing/CI.md must not promise clang tools in the pre-commit job
         # (it installs neither) and must name the lint job's C gates,
         # including compile-cost, so a reader cannot treat that job as
         # format-only.
-        docs = _repo_text(ROOT / "docs" / "CI.md")
+        docs = _repo_text(ROOT / "docs" / "contributing" / "CI.md")
         pre_commit_docs = docs.split("The pre-commit job installs", 1)[1].split("\n\n", 1)[0]
         assert "shellcheck" in pre_commit_docs and "yamllint" in pre_commit_docs
         assert "Biome" in pre_commit_docs
@@ -8782,9 +8787,9 @@ unshare() {
             SYNC_YML,
             MAKEFILE,
             ROOT / ".pre-commit-config.yaml",
-            ROOT / "docs" / "ADDING_A_COMMAND.md",
-            ROOT / "docs" / "DEVELOPMENT.md",
-            ROOT / "docs" / "CI.md",
+            ROOT / "docs" / "contributing" / "ADDING_A_COMMAND.md",
+            ROOT / "docs" / "contributing" / "DEVELOPMENT.md",
+            ROOT / "docs" / "contributing" / "CI.md",
             ROOT / "docs" / "TOOLCHAIN.md",
             ROOT / "docs" / "FLIRT_SIGNATURES.md",
             ROOT / "tools" / "generate_sbom.py",
@@ -9003,7 +9008,7 @@ class TestCiAptInstall:
         assert "bash tools/ci_apt_install.sh jq" in sync
 
     def test_documented_packages_match_the_installed_ones(self) -> None:
-        """The helper's docstring and docs/CI.md must name what the jobs install.
+        """The helper's docstring and docs/contributing/CI.md must name what the jobs install.
 
         A package added to a job without a line in the helper's header leaves
         the next reader (and the next failure triage) believing the mirror
@@ -9024,10 +9029,10 @@ class TestCiAptInstall:
         header = _repo_text(self.HELPER).split("\n\n", 1)[0]
         undocumented = sorted(pkg for pkg in installed if pkg not in header)
         assert undocumented == [], f"tools/ci_apt_install.sh header omits {undocumented}"
-        docs = _repo_text(ROOT / "docs" / "CI.md")
+        docs = _repo_text(ROOT / "docs" / "contributing" / "CI.md")
         assert "tools/ci_apt_install.sh" in docs
         assert not [pkg for pkg in installed if pkg not in docs], (
-            "docs/CI.md does not name every package the jobs install"
+            "docs/contributing/CI.md does not name every package the jobs install"
         )
 
     def test_install_is_skipped_when_the_binary_exists(self, tmp_path: Path) -> None:

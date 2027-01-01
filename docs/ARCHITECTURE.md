@@ -123,11 +123,11 @@ views; their cell/symbol counts do not replace the disjoint byte buckets in
 
 ## Composition guarantees
 
-The [Cordis guide](CORDIS.md) owns component lifecycle and API contracts,
-the [paper mapping and limits](CORDIS.md#paper-contracts-and-limits), and
-component-author recipes. Its [tutorial](CORDIS_TUTORIAL.md) demonstrates
+The [Cordis guide](contributing/CORDIS.md) owns component lifecycle and API contracts,
+the [paper mapping and limits](contributing/CORDIS.md#paper-contracts-and-limits), and
+component-author recipes. Its [tutorial](contributing/CORDIS_TUTORIAL.md) demonstrates
 dependency-driven activation and provider replacement with executable checks.
-Registry publication has its own [snapshot contract](DEVELOPMENT.md#registry-snapshots).
+Registry publication has its own [snapshot contract](contributing/DEVELOPMENT.md#registry-snapshots).
 
 ## Key architectural rules
 

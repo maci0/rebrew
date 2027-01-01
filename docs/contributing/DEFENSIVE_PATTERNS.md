@@ -15,7 +15,7 @@ files with `shutil.copyfile`. Unlink an existing overlay destination before
 CL compiles each TU independently; returning `({}, err)` on nonzero exit
 discards healthy siblings' objects. Collect emitted objects before reporting
 the error so the caller can retry missing files individually.
-See [ADR 021](adr/021-batch-compiles.md).
+See [ADR 021](../adr/021-batch-compiles.md).
 
 ## Dicts keyed by path silently drop shared files
 
@@ -49,9 +49,9 @@ A module's app tested alone misses registration in `app/builtins.py` (the
 command through `rebrew <cmd>` and follow the
 [registration guide](ADDING_A_COMMAND.md#2-registration).
 `test_docs_hygiene.py::test_every_component_main_has_callback_decorator`
-checks module wiring; [`TestMountedHelp`](../tests/test_cli_surfaces.py)
+checks module wiring; [`TestMountedHelp`](../../tests/test_cli_surfaces.py)
 exercises the composed CLI. See the single-executable rule in
-[CLI conventions](../AGENTS.md#cli-conventions).
+[CLI conventions](../../AGENTS.md#cli-conventions).
 
 ## Uncommitted work poisons `git add -A` releases
 

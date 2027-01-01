@@ -1,7 +1,7 @@
 # Contributing to Rebrew
 
 Start with [bootstrap](#bootstrap-clean-clone). See [AGENTS.md](AGENTS.md) for
-repo rules, [Development](docs/DEVELOPMENT.md) for code and test conventions,
+repo rules, [Development](docs/contributing/DEVELOPMENT.md) for code and test conventions,
 and [Architecture](docs/ARCHITECTURE.md) for modules and data flow.
 
 ## Bootstrap (clean clone)
@@ -135,7 +135,7 @@ hooks or identity never change a test's result.
 
 ## Documentation, templates, and skills
 
-Follow [documentation style](docs/STYLE.md): current guides own runtime facts;
+Follow [documentation style](docs/contributing/STYLE.md): current guides own runtime facts;
 ADRs, released notes, and scoped PRDs preserve historical decisions/evidence.
 The [documentation index](docs/README.md) links each subject's home.
 Edit packaged skills and templates, then regenerate the copies. The style
@@ -144,7 +144,7 @@ Python SDK examples belong in [PYTHON_API.md](docs/PYTHON_API.md), not the READM
 
 ## What to work on
 
-- Rebrew codebase work: open repository issues and the [roadmap](docs/ROADMAP.md).
+- Rebrew codebase work: open repository issues and the [roadmap](docs/research/ROADMAP.md).
 - Reversing work: run `rebrew todo` in a downstream project with `rebrew-project.toml`.
 
 ## Versioning and releases
@@ -205,7 +205,7 @@ For a release with missing assets, run `gh workflow run ci.yml --ref vX.Y.Z`
 if the tag's green package artifact is unavailable. Once verified as above,
 attach the missing files with `gh release upload vX.Y.Z <verified-files>`.
 
-Correct published mistakes in a new patch release. Keep the original tag and assets available. See [package CI](docs/CI.md#package-ci-this-repo)
+Correct published mistakes in a new patch release. Keep the original tag and assets available. See [package CI](docs/contributing/CI.md#package-ci-this-repo)
 for artifact and reproducibility checks.
 
 ## Before submitting
@@ -216,7 +216,7 @@ for artifact and reproducibility checks.
    because its reproducible-build gate compares against `HEAD` (`make pr-check`
    fails immediately on a dirty tree naming this). On the uncommitted tree use
    `make all` instead: every non-package gate, no reproducible-build compare.
-   See [required checks](docs/CI.md#required-status-checks).
+   See [required checks](docs/contributing/CI.md#required-status-checks).
 3. Add tests for changed behavior and keep the `COV_FLOOR` line-coverage
    gate in the Makefile. Record user-visible changes to installs, CLI,
    config, or on-disk formats under `[Unreleased]` in `CHANGELOG.md`.

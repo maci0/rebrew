@@ -673,7 +673,7 @@ as are the dated Open Watcom `ow-snapshot` assets (a rolling name under a
 versioned tag). Every other pin (decomp.me / archive.org payloads,
 16-bit media in the recompile-toolchains checkout) is immutable and
 reported as static, as is a profile whose name carries its pinned commit
-(`ack-6.2-7afa32a-linux386`): a later commit is a new profile. Scheduled workflow and token mapping: [CI.md](CI.md).
+(`ack-6.2-7afa32a-linux386`): a later commit is a new profile. Scheduled workflow and token mapping: [CI.md](contributing/CI.md).
 
 Pins belong to recompile-toolchains: rebrew reads its generated
 `toolchains.json`, vendored byte for byte as

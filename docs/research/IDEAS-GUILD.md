@@ -2,7 +2,7 @@
 
 Guild `server.dll` byte-matching proposals, shipped fixes, and evidence, with
 dated dispositions. Evidence paths are in the sibling `guild-rebrew` checkout,
-not this repository. See the [CLI reference](CLI.md).
+not this repository. See the [CLI reference](../CLI.md).
 
 - [October 24 follow-up audit](#october-24-follow-up-audit): confirmed fixes
   and open library-provider work as of that pass.
@@ -570,7 +570,7 @@ failures without another authority or storage system.
 - **Data verdict write acknowledgment (shipped).**
   Current behavior: `verify --data` reports comparisons but suppresses stored
   verdict/evidence writes unless `--raw-link` or configured `raw_link`
-  acknowledges the image. See [CLI.md](CLI.md#rebrew-verify). Original
+  acknowledges the image. See [CLI.md](../CLI.md#rebrew-verify). Original
   observation:
   Pain: running `rebrew verify --data --built build/split_poc.dll` (the raw
   link) to escape the "tautological" warning flipped 30 symbols' `status` from
@@ -1892,8 +1892,8 @@ Shipped: `rebrew binary repair-extents --add-missing` previews or applies
 reviewed entries at missing starts. The inventory writer requires complete
 file-backed executable spans and checks overlap with existing extents. Admission
 records native inventory evidence only; source ownership and byte verdicts stay
-separate. See the [CLI option](../src/rebrew/binary/inventory_repair.py) and the
-[inventory writer](../src/rebrew/catalog/inventory.py).
+separate. See the [CLI option](../../src/rebrew/binary/inventory_repair.py) and the
+[inventory writer](../../src/rebrew/catalog/inventory.py).
 
 The original guild-rebrew preview, `rebrew binary repair-extents 0x504e20=88
 --reason reviewed-split --target Europa1400Gold.exe --dry-run --json`, returned
@@ -5002,7 +5002,7 @@ Shipped in 6.93.2: `rebrew test` and `rebrew verify` accept
 
 **Shipped in 6.78.0.** Multi-function `rebrew test` batches STATUS writes
 per source and publishes verify-cache updates for accepted rows. See the
-[release note](../CHANGELOG.md#6780---2026-11-25).
+[release note](../../CHANGELOG.md#6780---2026-11-25).
 
 The 2026-11-12 Guild compiler-flag audit found `test.py` rewrote a roughly
 21 MB function store per promoted verdict; the `references/minizip/unzip.c`

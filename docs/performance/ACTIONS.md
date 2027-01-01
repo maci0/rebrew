@@ -1,6 +1,6 @@
 # Guild command and 100 billion byte benchmarks
 
-This extends the [6.158.0 study](PERFORMANCE_SCALING.md). The largest
+This extends the [6.158.0 study](SCALING.md). The largest
 **contiguous** binary comparison used two 100 MB images. Three other
 workloads reached 100 billion bytes by testing sparse address spaces or
 reusing buffers. None created 100 billion functions, independent records
@@ -8,7 +8,7 @@ or files. No unmeasured point is projected.
 
 ## Command coverage
 
-The [Guild ledger](PERFORMANCE_ACTIONS.tsv) has one observation per route
+The [Guild ledger](ACTIONS.tsv) has one observation per route
 in the `cb83ddd62` CLI. The 237 commands and their 35 proper prefixes
 (including the root) were enumerated from `rebrew schema`. The project
 was [guild-rebrew at 78d1f688](https://github.com/maci0/guild-rebrew/tree/78d1f688aceec2e9f0a6aafbd6c84bb1a5ce4871),
@@ -32,7 +32,7 @@ the missing work. On a second disposable copy, metadata reconciliation
 populated SQLite from the tracked TOML and backup succeeded. Verification
 then reported all five missing binaries. No restore of that bundle followed.
 
-The [synthetic ledger](PERFORMANCE_FIXTURES.tsv) records 55 separate runs.
+The [synthetic ledger](FIXTURES.tsv) records 55 separate runs.
 52 returned 0. A positive library match returned 1, and a plain PE without
 forms and a debug directory without its sibling PDB returned 2. A separate
 Delphi form decoded successfully. The archive match covered 76 bytes.
@@ -89,7 +89,7 @@ and source paths. Leave the actual downstream project untouched.
 
 ## Profiling and decisions
 
-[Guild trial samples](PERFORMANCE_GUILD_TRIALS.json) use a fresh process
+[Guild trial samples](GUILD_TRIALS.json) use a fresh process
 per command with warmed sidecars. Pair index zero is warmup. Nine measured
 pairs alternate order and check identical output. The comparison rule
 requires a shift larger than 5% and the trimmed spread on both sides,
@@ -110,13 +110,13 @@ with wall time as a cross-check. Profile separately with
 
 ## Binary and data scaling
 
-[Samples and CPU profiles](PERFORMANCE_100B.json) compare `470f6e4a9`
+[Samples and CPU profiles](100B.json) compare `470f6e4a9`
 against the working sources based on `dd840e64d`. The accepted code is in
 `55ee858a4`. Both affected primitives were unchanged between the original
 baseline and the previous accepted revision. All samples are CPython 3.15.2
 on Linux, standard mode, one pinned worker, nine warm samples per point
 with a separate first call and separate heap and CPU profile runs. The
-[main study](PERFORMANCE_SCALING.md) describes the clocks, host limits,
+[main study](SCALING.md) describes the clocks, host limits,
 noise rule and unavailable hardware counters. Shared-host variability was
 large enough to flag a regression on an unchanged path.
 
@@ -146,7 +146,7 @@ per call. The 10 billion control flagged a 35% slowdown and the 10 million
 control a speedup. The unchanged equality branch and large spreads make
 these unsuitable for attributing a gain or loss to drift localization.
 
-The [repeat trials](PERFORMANCE_GUILD_TRIALS.json) compare `cb83ddd62`
+The [repeat trials](GUILD_TRIALS.json) compare `cb83ddd62`
 with the code in `68d7466c7` using the same workers on CPU 3. Over nine
 warm calls, the 10 billion byte control took 319.2 vs 342.4 ms median CPU
 (inconclusive). At 100 billion logical data bytes the repeat took 749.4 vs
@@ -156,7 +156,7 @@ inconclusive timing when estimating the uncertainty.
 
 ## Type contract audits
 
-The [contract samples and profiles](PERFORMANCE_CONTRACTS.json) expand a
+The [contract samples and profiles](CONTRACTS.json) expand a
 shared header into independent translation units. At 100,000 declarations,
 100 source files each include 1,000 prototypes. Most of the old duplicate
 index held names with no corresponding declaration in the C file. The
@@ -177,7 +177,7 @@ The nine warm CPU samples had medians of 2,412 and 958 ms with ranges
 of 1,633–4,393 and 712–1,703 ms. Timing was inconclusive. The change
 was accepted for the reduction in working memory.
 
-For the [Guild output checks](PERFORMANCE_GUILD_TRIALS.json), run
+For the [Guild output checks](GUILD_TRIALS.json), run
 `rebrew --no-input types contracts --json --target NAME` in the same
 scratch directory before and after, draining stdout into SHA-256 in
 bounded chunks. The baseline was `cb83ddd62` and the candidate included
@@ -206,7 +206,7 @@ or changing the fallback for sets, surrogate escapes or non-finite numbers.
 Other encodings, custom writers and terminals keep their previous path.
 Serialization itself still needs space proportional to the output.
 
-The [write study](PERFORMANCE_JSON.json) uses the same 7 GiB limit,
+The [write study](JSON.json) uses the same 7 GiB limit,
 target, command and digest check as the preceding Guild run. Peak RSS
 fell from 7,038,232 to 5,175,140 KiB (−1,863,092 KiB, −26.5%). The
 1,912,513,288 output bytes, SHA-256 and exit code were unchanged. The
@@ -249,10 +249,10 @@ output_base=$(mktemp -d)
 git archive 68d7466c7 src | tar -xC "$output_base"
 taskset -c 2 .venv/bin/python tools/bench_scaling.py --base "$output_base" \
   --revision 68d7466c7 --cases json >build/repeat-json.json
-.venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_JSON.json build/performance-json.html
-.venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_100B.json build/performance-100b.html
-.venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_CONTRACTS.json build/performance-contracts.html
-.venv/bin/python tools/plot_actions.py docs/PERFORMANCE_ACTIONS.tsv docs/PERFORMANCE_FIXTURES.tsv \
+.venv/bin/python tools/plot_scaling.py docs/performance/JSON.json build/performance-json.html
+.venv/bin/python tools/plot_scaling.py docs/performance/100B.json build/performance-100b.html
+.venv/bin/python tools/plot_scaling.py docs/performance/CONTRACTS.json build/performance-contracts.html
+.venv/bin/python tools/plot_actions.py docs/performance/ACTIONS.tsv docs/performance/FIXTURES.tsv \
   --output build/performance-actions.html
 ```
 
@@ -264,7 +264,7 @@ at 100 MB per image to bound worker memory and runtime.
 
 ## Contract report memory after the JSON write change
 
-The [follow-up samples](PERFORMANCE_CONTRACT_MEMORY.json) use the same
+The [follow-up samples](CONTRACT_MEMORY.json) use the same
 Guild checkout and standard Python build. A separate instrumented audit
 of the default target counted 4,183,827 declaration sites and 583,763
 site references in findings. Peak RSS grew from 1,818,588 KiB after
@@ -318,14 +318,14 @@ base=$(mktemp -d)
 git archive 07646d930 src | tar -xC "$base"
 taskset -c 2 .venv/bin/python tools/bench_scaling.py --base "$base" \
   --revision 07646d930 --cases aliases contracts >build/contract-memory.json
-.venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_CONTRACT_MEMORY.json build/contract-memory.html
+.venv/bin/python tools/plot_scaling.py docs/performance/CONTRACT_MEMORY.json build/contract-memory.html
 ```
 
-See [binary probe and declaration grouping bounds](PERFORMANCE_BOUNDS.md)
+See [binary probe and declaration grouping bounds](BOUNDS.md)
 for the follow-up proofs, operation counts and measurements.
 
-The [sparse workload study](PERFORMANCE_SPARSE.md) extends the 100 billion
+The [sparse workload study](SPARSE.md) extends the 100 billion
 byte cases to inventory retirement and intersecting coverage ranges.
 
-See [nested coverage, inventory merges and embedded data](PERFORMANCE_INTERVALS.md)
+See [nested coverage, inventory merges and embedded data](INTERVALS.md)
 for the bounds on repeated lookups, history scans and overlapping claims.

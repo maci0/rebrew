@@ -544,7 +544,7 @@ def execute_search(
         def _retest() -> None:
             # Re-run the single-function path without nesting --watch. Forward
             # every param: direct main() re-entry gets a truthy OptionInfo per
-            # omission (docs/DEVELOPMENT.md).
+            # omission (docs/contributing/DEVELOPMENT.md).
             assert watch_kwargs is not None
             retest_kwargs: dict[str, Any] = {
                 **watch_kwargs,
