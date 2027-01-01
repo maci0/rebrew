@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from cli_json import cli_payload
@@ -13,6 +13,7 @@ from tree_snapshot import snapshot, top_level_snapshot
 from rebrew.source import rename_ops
 from rebrew.source.rename_ops import rename_function_everywhere
 from rebrew.utils import redact_log_personal_data
+lazy from rebrew.config import ProjectConfig
 
 
 def _cfg(tmp_path: Path) -> SimpleNamespace:
@@ -272,6 +273,127 @@ def test_move_refuses_to_strand_type_binding(
 
 
 class TestRenameFunctionEverywhere:
+    @pytest.mark.parametrize(
+        "macro",
+        [
+            "#define {name} ((int (*)(unsigned char)) {name})\n",
+            "#define {name}(_value) \\\n\t{name}((unsigned char) (_value))\n",
+        ],
+    )
+    def test_self_wrapping_macro_keeps_its_cast_after_a_rename(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, macro: str
+    ) -> None:
+        definition = _src(tmp_path, "target.c", "int target(int value) { return value; }\n")
+        caller = _src(
+            tmp_path,
+            "caller.c",
+            "extern int target(int);\n"
+            + macro.format(name="target")
+            + "int call(int value) { return target(value); }\n"
+            "#undef target\n",
+        )
+        _patch_sources(monkeypatch, [definition, caller])
+        rename_function_everywhere(
+            cast("ProjectConfig", _cfg(tmp_path)), definition, "target", "_target", "renamed"
+        )
+        assert caller.read_text() == (
+            "extern int renamed(int);\n"
+            + macro.format(name="renamed")
+            + "int call(int value) { return renamed(value); }\n"
+            "#undef renamed\n"
+        )
+
+    def test_unrelated_function_macros_keep_their_names(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        definition = _src(tmp_path, "target.c", "int target(int value) { return value; }\n")
+        source = (
+            "#if FIRST\n"
+            "#define target(target) ((unsigned char) (target))\n"
+            "#else\n"
+            '#define target(_value) (record.target + (_value) + sizeof("target"))\n'
+            "#endif\n"
+        )
+        unrelated = _src(tmp_path, "unrelated.c", source)
+        wrapper = _src(
+            tmp_path, "wrapper.h", "#define wrap(_value) target((unsigned char) (_value))\n"
+        )
+        _patch_sources(monkeypatch, [definition, unrelated, wrapper])
+
+        rename_function_everywhere(
+            cast("ProjectConfig", _cfg(tmp_path)), definition, "target", "_target", "renamed"
+        )
+
+        assert unrelated.read_text() == source
+        assert wrapper.read_text() == "#define wrap(_value) renamed((unsigned char) (_value))\n"
+
+    def test_temporary_header_alias_moves_with_function_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        header = _src(tmp_path, "target.h", "extern int target(int);\n")
+        definition = _src(
+            tmp_path,
+            "target.c",
+            "#define target target_in_header\n"
+            '#include "target.h"\n'
+            "#undef target\n"
+            "int target(void *pointer) { return pointer != 0; }\n",
+        )
+        _patch_sources(monkeypatch, [definition, header])
+        rename_function_everywhere(
+            cast("ProjectConfig", _cfg(tmp_path)),
+            definition,
+            "target",
+            "_target",
+            "renamed",
+            rename_file=False,
+        )
+        assert definition.read_text() == (
+            "#define renamed target_in_header\n"
+            '#include "target.h"\n'
+            "#undef renamed\n"
+            "int renamed(void *pointer) { return pointer != 0; }\n"
+        )
+        assert header.read_text() == "extern int renamed(int);\n"
+
+    @pytest.mark.parametrize(
+        ("undef_guard", "expected_alias"),
+        [("GOLD", "renamed"), ("OTHER_EDITION", "target")],
+    )
+    def test_temporary_header_alias_in_matching_conditional_blocks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, undef_guard: str, expected_alias: str
+    ) -> None:
+        header = _src(tmp_path, "target.h", "extern int target(int);\n")
+        source = (
+            "#if defined(GOLD)\n"
+            "#define {alias} target_in_header\n"
+            '#include "gold_calls.h"\n'
+            "#else\n"
+            '#include "other_calls.h"\n'
+            "#endif\n"
+            '#include "target.h"\n'
+            f"#if defined({undef_guard})\n"
+            "#undef {name}\n"
+            "#endif\n"
+            "int {name}(void *pointer) {{ return pointer != 0; }}\n"
+        )
+        definition = _src(
+            tmp_path,
+            "target.c",
+            source.format(alias="target", name="target"),
+        )
+        _patch_sources(monkeypatch, [definition, header])
+        rename_function_everywhere(
+            cast("ProjectConfig", _cfg(tmp_path)),
+            definition,
+            "target",
+            "_target",
+            "renamed",
+            rename_file=False,
+        )
+        assert definition.read_text() == source.format(alias=expected_alias, name="renamed")
+        assert header.read_text() == "extern int renamed(int);\n"
+
     def test_decorated_symbol_renames_when_the_name_is_empty(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -353,6 +475,109 @@ class TestRenameFunctionEverywhere:
         text = (tmp_path / "renamed_fn.c").read_text()
         assert "func_a" not in text
         assert text.count("renamed_fn") == 2
+
+    def test_renames_shared_definition_after_unparsable_body(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = _src(
+            tmp_path,
+            "shared.c",
+            SourceFixture(
+                """\
+#define LEAVE return;
+int target(int x);
+
+void before(int x) {
+    if (x) {
+        LEAVE
+    }
+    LEAVE
+}
+
+/* ADDRESS: ALT 0x10001000 */
+/* ADDRESS: BASE 0x10002000 */
+int target(int x) {
+#ifdef ALT
+    if (x) {
+#else
+    if (!x) {
+#endif
+        return 1;
+    }
+    return 0;
+}
+
+int call(void) { return target(1); }
+""",
+                {
+                    "ALT.0x10001000": {"kind": "FUNCTION", "name": "target", "symbol": "_target"},
+                    "BASE.0x10002000": {"kind": "FUNCTION", "name": "target", "symbol": "_target"},
+                },
+            ),
+        )
+        _patch_sources(monkeypatch, [source])
+        plan = rename_ops.plan_symbol_rename(
+            _cfg(tmp_path), "target", "renamed", store="function", all_modules=True, dry_run=True
+        )
+        assert plan.notes == []
+        assert [(row.module, row.va, row.new["symbol"]) for row in plan.rows] == [
+            ("ALT", 0x10001000, "_renamed"),
+            ("BASE", 0x10002000, "_renamed"),
+        ]
+        assert len(plan.files) == 1
+        assert plan.files[0].new_text == source.read_text().replace("target", "renamed")
+
+    def test_renames_bindings_after_conditional_block_openers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = _src(
+            tmp_path,
+            "shared.c",
+            SourceFixture(
+                """\
+void before(int x) {
+    while (x) {
+        while (x) {
+#ifdef ALT
+            if (x) {
+#else
+            if (!x) {
+#endif
+                x--;
+            }
+        }
+    }
+}
+int unrelated(void) { return 0; }
+#ifdef ALT
+/* ADDRESS: ALT 0x10001000 */
+int target(void) { return 1; }
+#else
+/* ADDRESS: BASE 0x10002000 */
+int target(void) { return 2; }
+#endif
+""",
+                {
+                    "ALT.0x10001000": {"kind": "FUNCTION", "name": "target", "symbol": "_target"},
+                    "BASE.0x10002000": {"kind": "FUNCTION", "name": "target", "symbol": "_target"},
+                },
+            ),
+        )
+        caller = _src(
+            tmp_path, "caller.c", "int target(void);\nint call(void) { return target(); }\n"
+        )
+        _patch_sources(monkeypatch, [source, caller])
+        plan = rename_ops.plan_symbol_rename(
+            _cfg(tmp_path), "target", "renamed", store="function", all_modules=True, dry_run=True
+        )
+        assert plan.notes == []
+        assert [(r.module, r.va, r.new["symbol"]) for r in plan.rows] == [
+            ("ALT", 0x10001000, "_renamed"),
+            ("BASE", 0x10002000, "_renamed"),
+        ]
+        edits = {change.path: change.new_text for change in plan.files}
+        assert edits[source].count("int renamed(void)") == 2
+        assert "return renamed();" in edits[caller]
 
     def test_underscore_symbol_stripped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2161,6 +2386,41 @@ int (*last)(void) = target;
 """
         found = function_reference_occurrences(ParsedSource.parse(source), "target")
         assert [hit.line for hit in found] == [1, 4, 6, 11, 13]
+
+    @pytest.mark.parametrize("shadowed", [False, True])
+    def test_references_after_conditional_record_boundaries(self, shadowed: bool) -> None:
+        from rebrew.source.c_rename import ParsedSource, function_reference_occurrences
+
+        params = "int x, int (*target)(int, int)" if shadowed else "int x"
+        source = (
+            "extern int target(int, int);\n"
+            f"int caller({params}) {{\n"
+            """\
+struct {
+    int head;
+#ifndef ALT
+} first;
+struct {
+#endif
+    int tail;
+#ifdef ALT
+} whole;
+#else
+} last;
+#endif
+{
+    if (x) {
+        x = (int) target(x, 0);
+        x = (int) target(x, 1);
+    }
+    return x;
+}
+return x;
+}
+"""
+        )
+        found = function_reference_occurrences(ParsedSource.parse(source), "target")
+        assert [hit.line for hit in found] == ([1] if shadowed else [1, 17, 18])
 
     @pytest.mark.parametrize("directive", ["#elifdef B", "#elifndef B"])
     def test_a_call_under_elifdef_is_a_reference(self, directive: str) -> None:

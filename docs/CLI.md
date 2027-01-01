@@ -1531,7 +1531,11 @@ Writes and output:
 
 `rebrew source rename MODULE.0xVA NEW --shared-definition --dry-run --json` scopes
 acknowledgement to rows sharing the selected source definition. Independent
-twins remain separate; `--all-modules` retains its wider meaning.
+twins remain separate; `--all-modules` retains its wider meaning. For
+same-file conditional definitions, configured target conditions must distinguish
+the selected body and every affected reference. A reference visible to both
+definitions refuses the rename. This scope preserves the shared file path and
+requires separate review for assembly provenance.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

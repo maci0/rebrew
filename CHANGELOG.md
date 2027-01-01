@@ -16,6 +16,10 @@
 - **Changed:** on Linux a full pytest run collects the suite once and forks its workers from that process (`--fork-workers N`, `tests/fork_workers.py`). Each xdist worker collected all 22,600 tests itself; `-n` still selects xdist, and other platforms keep it.
 - **Changed:** `make test` leaves out the tests with the highest CPU cost, listed in `tests/costly_tests.txt`. `make test-all` runs the full suite, as do the pre-push hook, `make pr-check` and CI. `tools/costly_tests.py` rewrites the list from a `pytest --record-cost` run.
 - **Changed:** tests that run Python children fork them from one preloaded process per session and hash seed (`tests/python_server.py`), and the source-tree gates share one parse of `src/rebrew` (`tests/package_scan.py`).
+- Function renames recover definitions and calls obscured by preprocessor branches that split blocks or reopen declarations.
+- Function renames preserve casts in self-wrapping object-like and function-like macros.
+- Function renames recover file-scope definitions that a preceding parse error hides after conditional branch projection.
+- Function renames preserve temporary header aliases across matching preprocessor guards.
 
 ## [6.195.0] - 2026-12-29
 

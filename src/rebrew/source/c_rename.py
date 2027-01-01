@@ -26,11 +26,18 @@ lazy import bisect
 lazy from typing import Any
 
 from rebrew.errors import RebrewError
+lazy from rebrew.c_syntax.conditionals import (
+    conditional_fragments,
+    inactive_spans,
+    structural_variants,
+)
 lazy from rebrew.c_syntax.parser import (
     PREPROC_BRANCH_TYPES,
     find_function_name_in_node,
+    function_definition_bounded,
     mask_msvc_syntax,
     parse_c_source,
+    recovered_trees,
     walk_tree,
 )
 
@@ -185,6 +192,9 @@ class ParsedSource:
     #: Cached ``_declaration_tokens`` lookups scoped to this immutable parse.
     _decl_cache: dict[tuple[int, str, str, int | None, bool], list[tuple[int, str | None]]] = field(
         init=False, repr=False, compare=False, default_factory=dict
+    )
+    _structural_views: tuple[tuple[bytes, Any], ...] | None = field(
+        init=False, repr=False, compare=False, default=None
     )
 
     @classmethod
@@ -453,8 +463,24 @@ _NON_FILE_SCOPE_CONTAINERS = frozenset(
 )
 
 
-def _iter_file_definitions(
-    src: ParsedSource, target_name: str | None = None
+def _structural_sources(src: ParsedSource) -> tuple[tuple[bytes, Any], ...]:
+    """Cache same-coordinate parses of the structural branch alternatives."""
+    if src._structural_views is None:
+        parser_bytes = src.tree.root_node.text or b""
+        fragments, _ = conditional_fragments(parser_bytes)
+        src._structural_views = (
+            tuple(
+                (view, parse_c_source(view)[0])
+                for view in structural_variants(parser_bytes, fragments)
+            )
+            if fragments
+            else ()
+        )
+    return src._structural_views
+
+
+def _scan_file_definitions(
+    src: ParsedSource, target_name: str | None = None, *, recovered: bool = False
 ) -> list[tuple[str, Definition]]:
     found: list[tuple[str, Definition]] = []
     if target_name is not None and (
@@ -468,7 +494,11 @@ def _iter_file_definitions(
         ntype = node.type
         if ntype == "function_definition":
             decl_name = declarator_name(node.child_by_field_name("declarator"), src)
-            if decl_name and (target_name is None or decl_name == target_name):
+            if (
+                decl_name
+                and (target_name is None or decl_name == target_name)
+                and (not recovered or function_definition_bounded(node))
+            ):
                 found.append(
                     (
                         decl_name,
@@ -507,6 +537,47 @@ def _iter_file_definitions(
             continue
         if node.named_child_count:
             stack.extend(reversed(node.named_children))
+    return found
+
+
+def _projected_function_definitions(
+    src: ParsedSource, target_name: str | None
+) -> Iterator[tuple[str, Definition]]:
+    views = _structural_sources(src)
+    for view, tree in views:
+        yield from _scan_file_definitions(ParsedSource(src.text, src.data, tree), target_name)
+        # A branch can split an expression without changing brace depth. A projected
+        # tree can still misparse that body and nest later file-scope definitions.
+        for recovered, _, _ in recovered_trees(tree, view):
+            yield from _scan_file_definitions(
+                ParsedSource(src.text, src.data, recovered), target_name, recovered=True
+            )
+
+
+def _iter_file_definitions(
+    src: ParsedSource, target_name: str | None = None
+) -> list[tuple[str, Definition]]:
+    found = _scan_file_definitions(src, target_name)
+    if not src.tree.root_node.has_error:
+        return found
+    if target_name is not None and not name_regex(target_name).search(src.data):
+        return found
+    seen = {(name, entry.line) for name, entry in found}
+    inactive_lines: set[int] | None = None
+    for name, entry in _projected_function_definitions(src, target_name):
+        key = (name, entry.line)
+        if entry.kind != "function" or key in seen:
+            continue
+        if inactive_lines is None:
+            inactive_lines = {
+                line
+                for start, end in inactive_spans(src.data, {}, ())
+                for line in range(src.line_col(start)[0], src.line_col(end)[0])
+            }
+        if entry.line in inactive_lines:
+            entry = Definition(entry.kind, entry.static, entry.line, definitely_inactive=True)
+        found.append((name, entry))
+        seen.add(key)
     return found
 
 
@@ -936,6 +1007,152 @@ def _iter_function_ref_matches(
     return out
 
 
+def _recover_conditional_references(
+    src: ParsedSource,
+    name: str,
+    name_bytes: bytes,
+    matches: list[tuple[int, int]],
+    hits: list[tuple[int, int, str]],
+) -> list[tuple[int, int, str]]:
+    """Recover references obscured by conditional declarations that split braces."""
+    found = {(start, end) for start, end, _ in hits}
+    candidates = {
+        (start, end)
+        for start, end in matches
+        if (start, end) not in found
+        and classify(src, start, end, name) in (ROLE_TYPENAME, ROLE_MEMBER)
+    }
+    if not candidates:
+        return []
+    seen: set[tuple[int, int]] = set()
+    for view, tree in _structural_sources(src):
+        visible = [(start, end) for start, end in matches if view[start:end] == name_bytes]
+        eligible = candidates.intersection(visible)
+        if not eligible:
+            continue
+        projected = ParsedSource(src.text, src.data, tree)
+        references = {
+            (start, end)
+            for start, end, role in _iter_function_ref_matches(projected, name, name_bytes, visible)
+            if role == ROLE_IDENT
+        }
+        # An alternate branch can introduce a declaration that shadows the function.
+        candidates.difference_update(eligible - references)
+        seen.update(eligible)
+    return [(start, end, ROLE_IDENT) for start, end in candidates & seen]
+
+
+def _self_wrapping_macro_names(
+    src: ParsedSource, name: bytes, hits: list[tuple[int, int, str]]
+) -> set[tuple[int, int, str]]:
+    """Keep a macro name with its self-reference in the body."""
+    names: set[tuple[int, int, str]] = set()
+    root = src.tree.root_node
+    for start, end, role in hits:
+        if role != ROLE_MACRO:
+            continue
+        value = root.descendant_for_byte_range(start, end)
+        definition = value.parent
+        if (
+            value.type != "preproc_arg"
+            or definition is None
+            or definition.type not in {"preproc_def", "preproc_function_def"}
+        ):
+            continue
+        macro = definition.child_by_field_name("name")
+        if macro is not None and src.data[macro.start_byte : macro.end_byte] == name:
+            names.add((macro.start_byte, macro.end_byte, ROLE_MACRO))
+    return names
+
+
+def _preceding_header_alias_nodes(src: ParsedSource, directive: Any) -> Iterator[Any]:
+    """Find earlier nodes in the undef's branch and a preceding matching guard."""
+    preceding = directive.prev_named_sibling
+    while preceding is not None:
+        yield preceding
+        preceding = preceding.prev_named_sibling
+
+    guard = directive.parent
+    if guard is None or guard.type not in {"preproc_if", "preproc_ifdef"}:
+        return
+    preceding = guard.prev_named_sibling
+    while preceding is not None and preceding.type in {"comment", "preproc_include"}:
+        yield preceding
+        preceding = preceding.prev_named_sibling
+    if preceding is None or preceding.type != guard.type:
+        return
+
+    condition_field = "condition" if guard.type == "preproc_if" else "name"
+    condition = guard.child_by_field_name(condition_field)
+    prior_condition = preceding.child_by_field_name(condition_field)
+    if (
+        condition is None
+        or prior_condition is None
+        or guard.children[0].type != preceding.children[0].type
+        or src.node_text(condition) != src.node_text(prior_condition)
+    ):
+        return
+    alternative = preceding.child_by_field_name("alternative")
+    for child in reversed(preceding.named_children):
+        if alternative is not None and child.start_byte >= alternative.start_byte:
+            continue
+        if child.type in PREPROC_BRANCH_TYPES:
+            break
+        yield child
+
+
+def _temporary_header_alias_names(
+    src: ParsedSource, name: str, hits: list[tuple[int, int, str]]
+) -> set[tuple[int, int, str]]:
+    """Keep a temporary include alias paired with its undef and function definition."""
+    root = src.tree.root_node
+    aliases: set[tuple[int, int, str]] = set()
+    undefinitions = []
+    last_definition = -1
+    for start, end, role in hits:
+        node = root.descendant_for_byte_range(start, end)
+        if role == ROLE_IDENT:
+            for ancestor in _ancestors(node):
+                if ancestor.type == "function_definition":
+                    declarator = ancestor.child_by_field_name("declarator")
+                    if declarator is not None and _declarator_name_span(declarator, src, name) == (
+                        start,
+                        end,
+                    ):
+                        last_definition = max(last_definition, start)
+                    break
+        if role == ROLE_MACRO and node.type == "preproc_arg":
+            directive = node.parent
+            if directive is not None and directive.type == "preproc_call":
+                keyword = directive.child_by_field_name("directive")
+                if keyword is not None and src.node_text(keyword) == "#undef":
+                    undefinitions.append(directive)
+    previous_undefinition = -1
+    for directive in sorted(undefinitions, key=lambda item: item.start_byte):
+        if directive.end_byte >= last_definition:
+            break
+        included = False
+        for preceding in _preceding_header_alias_nodes(src, directive):
+            if preceding.start_byte <= previous_undefinition:
+                break
+            if preceding.type == "preproc_include":
+                included = True
+            if preceding.type in {"preproc_def", "preproc_function_def"}:
+                macro = preceding.child_by_field_name("name")
+                if macro is not None and src.node_text(macro) == name:
+                    value = preceding.child_by_field_name("value")
+                    if (
+                        included
+                        and preceding.type == "preproc_def"
+                        and value is not None
+                        and src.node_text(value).strip().isidentifier()
+                    ):
+                        aliases.add((macro.start_byte, macro.end_byte, ROLE_MACRO))
+                    break
+        previous_undefinition = directive.start_byte
+    return aliases
+
+
 def function_reference_occurrences(src: ParsedSource, name: str) -> list[Occurrence]:
     """Uses and declarations of the external function *name*.
 
@@ -952,6 +1169,11 @@ def function_reference_occurrences(src: ParsedSource, name: str) -> list[Occurre
     if not matches:
         return []
     hits = _iter_function_ref_matches(src, name, name_bytes, matches)
+    if len(hits) < len(matches) and src.tree.root_node.has_error:
+        hits.extend(_recover_conditional_references(src, name, name_bytes, matches, hits))
+    if len(hits) < len(matches):
+        hits.extend(_self_wrapping_macro_names(src, name_bytes, hits))
+        hits.extend(_temporary_header_alias_names(src, name, hits))
     if not hits:
         return []
     hits.sort()

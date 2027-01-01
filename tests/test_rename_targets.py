@@ -568,6 +568,87 @@ class TestFunctionIdentity:
         for target in ("tl.exe", "gold.exe"):
             assert anchors[target].read_text() == "/INCLUDE:_d3_AllocObjAnim\n"
 
+    @pytest.mark.parametrize("bound_server", [False, True])
+    def test_shared_definition_keeps_same_file_counterpart(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound_server: bool
+    ) -> None:
+        from rebrew.metadata.functions import record_function_identity
+
+        root = _project(tmp_path)
+        write_source(
+            root / "rebrew-project.toml",
+            _PROJECT.replace('module = "SERVER"', 'module = "SERVER"\ndefines = ["REBREW_SERVER"]'),
+            encoding="utf-8",
+        )
+        mixed = root / "src/game/mixed.c"
+        text = (
+            "#ifdef REBREW_SERVER\n"
+            "int office(void) { return 1; }\n"
+            "int server_call(void) { return office(); }\n"
+            "#else\n"
+            "/* ADDRESS: GOLDTL 0x00403000 */\n"
+            "int office(void) { return 2; }\n"
+            "int client_call(void) { return office(); }\n"
+            "#endif\n"
+        )
+        write_source(mixed, text, encoding="utf-8")
+        for module, va in [("GOLDTL", 0x403000), ("GOLD", 0x503000)] + (
+            [("SERVER", 0x10005000)] if bound_server else []
+        ):
+            record_function_identity(
+                root,
+                module=module,
+                va=va,
+                file="src/game/mixed.c",
+                name="office",
+                symbol="_office",
+                kind="FUNCTION",
+            )
+        header = root / "src/office.h"
+        write_source(header, "int office(void);\n", encoding="utf-8")
+        args = ("GOLDTL.0x00403000", "archived", "--shared-definition", "--json")
+        anchor = "/* ADDRESS: GOLDTL 0x00403000 */\n"
+        wrong_anchor = text.replace(anchor, "").replace(
+            "int office(void)", anchor + "int office(void)", 1
+        )
+        write_source(mixed, wrong_anchor, encoding="utf-8")
+        refused = _run(root, monkeypatch, *args, "--dry-run")
+        assert refused.exit_code != 0
+        assert "address anchors disagree with target definitions" in refused.output
+        write_source(mixed, text, encoding="utf-8")
+        refused = _run(root, monkeypatch, *args, "--dry-run")
+        assert refused.exit_code != 0
+        assert "ambiguous reference to conditional function definitions" in refused.output
+        header_text = "#ifndef REBREW_SERVER\nint office(void);\n#endif\n"
+        write_source(header, header_text, encoding="utf-8")
+
+        preview = _run(root, monkeypatch, *args, "--dry-run")
+        assert preview.exit_code == 0, preview.output
+        plan = cli_payload(preview)
+        assert {r["module"] for r in plan["rows"]} == {"GOLDTL", "GOLD"}
+        assert {f["file"]: [edit["line"] for edit in f["edits"]] for f in plan["files"]} == {
+            "src/game/mixed.c": [6, 7],
+            "src/office.h": [2],
+        }
+        assert mixed.read_text() == text
+        wholesale = _run(
+            root, monkeypatch, "office", "archived", "--all-modules", "--dry-run", "--json"
+        )
+        assert wholesale.exit_code == 0, wholesale.output
+        assert {
+            f["file"]: [edit["line"] for edit in f["edits"]]
+            for f in cli_payload(wholesale)["files"]
+        } == {"src/game/mixed.c": [2, 3, 6, 7], "src/office.h": [2]}
+
+        applied = _run(root, monkeypatch, *args, "--expected-digest", plan["input_digest"])
+        assert applied.exit_code == 0, applied.output
+        before, sep, client = text.partition("#else")
+        assert mixed.read_text() == before + sep + client.replace("office", "archived")
+        assert header.read_text() == header_text.replace("office", "archived")
+        retry = _run(root, monkeypatch, *args, "--dry-run")
+        assert retry.exit_code == 0, retry.output
+        assert cli_payload(retry)["rows"] == []
+
     @pytest.mark.parametrize("extra", ["--all-modules", "--data", "--type", "--field"])
     def test_shared_definition_rejects_other_scopes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: str
