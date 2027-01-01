@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Performance:** CLI help renders directly without loading Typer's Rich formatter.
+- **Performance:** `python -m rebrew --help` uses the root help fast path.
 
 ## [6.196.1] - 2027-01-01
 

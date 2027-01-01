@@ -1075,19 +1075,20 @@ def _traced_command() -> Generator[None]:
         stop()
 
 
-def _root_help_page(components: list[CliComponent]) -> HelpPage:
+def _root_help_page(components: list[CliComponent], prog: str) -> HelpPage:
     """Fill the root page from the command table, without Typer."""
     groups: dict[str, list[HelpRow]] = {}
     for comp in sorted(components, key=lambda comp: comp.panel is not None):
         title = comp.panel or "Commands"
         groups.setdefault(title, []).append(summary_row(comp.name, comp.help or ""))
+    output_meta = "OUTPUT" if prog == "python -m rebrew" else "FORMAT"
     options = [
         option_row(("--help", "-h"), text=_HELP_OPTION_TEXT),
-        option_row(("--output", "-o"), meta="FORMAT", text=_ROOT_OUTPUT_HELP, default="auto"),
+        option_row(("--output", "-o"), meta=output_meta, text=_ROOT_OUTPUT_HELP, default="auto"),
         *_global_option_rows(set()),
     ]
     return HelpPage(
-        "rebrew [OPTIONS] COMMAND [ARGS]...",
+        f"{prog} [OPTIONS] COMMAND [ARGS]...",
         _ROOT_HELP,
         [HelpSection(title, rows) for title, rows in groups.items()],
         order_options({GLOBAL_TITLE: options}),
@@ -1218,13 +1219,16 @@ def _render_root_help_fast(argv: list[str]) -> bool:
     """Render the root page from the command table, skipping Typer and rich."""
     prog = sys.argv[0].rsplit(os.sep, 1)[-1] if sys.argv else "rebrew"
     if prog != "rebrew":
-        return False
+        spec = getattr(sys.modules.get("__main__"), "__spec__", None)
+        if prog != "__main__.py" or getattr(spec, "name", None) != "rebrew.__main__":
+            return False
+        prog = "python -m rebrew"
     components, warnings = cli_components()
     for warning in warnings:
         console.print(f"[yellow]warning:[/yellow] {warning}")
     # Typer lists registered commands before registered groups; keep its order.
     ordered = [c for c in components if not c.is_group] + [c for c in components if c.is_group]
-    _write_help_page(_root_help_page(ordered), argv)
+    _write_help_page(_root_help_page(ordered, prog), argv)
     return True
 
 
