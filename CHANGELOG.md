@@ -1,8 +1,13 @@
 ## [Unreleased]
 
+## [6.196.1] - 2027-01-01
+
 - **Fix:** `verify --jobs` sets the number of workers that compile batches, not only those that compare functions.
 - **Performance:** `verify` splits compile batches only as far as needed to fill the workers, so projects with many flag groups start the compiler less often.
 - **Fix:** `library vendor` rejects a manifest that lists one patch under two spellings, such as `a//b` and `a/./b`. It applied the patch twice.
+- **Fix:** a remote compile service that lists a compiler without an id is reported as a malformed reply. Rebrew read the list as if no compiler were installed and sent no compiles.
+- **Fix:** the release has its wheel, sdist, buildinfo and SBOM attached. 6.196.0 was published without them, and GitHub does not accept files after publication.
+- **Docs:** the release steps in `CONTRIBUTING.md` say to attach every file when the release is created.
 
 ## [6.196.0] - 2027-01-01
 

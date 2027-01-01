@@ -202,9 +202,10 @@ between releases. For a format change, also bump the relevant format version
      --title "Rebrew ${version}" --notes-file release-notes.md
    ```
 
-For a release with missing assets, run `gh workflow run ci.yml --ref vX.Y.Z`
-if the tag's green package artifact is unavailable. Once verified as above,
-attach the missing files with `gh release upload vX.Y.Z <verified-files>`.
+Published releases are immutable: GitHub rejects later uploads, so pass every
+file to `gh release create`. If the `package` artifact is unavailable, run
+`gh workflow run ci.yml --ref vX.Y.Z` and verify its output as above before
+publishing. A release published without its files needs a new patch release.
 
 Correct published mistakes in a new patch release. Keep the original tag and assets available. See [package CI](docs/contributing/CI.md#package-ci-this-repo)
 for artifact and reproducibility checks.

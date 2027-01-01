@@ -2879,7 +2879,15 @@ class TestCompilerListing:
         assert results == [frozenset({"msvc-6.0"})] * workers
         assert seen == ["/api/v1/compilers"]
 
-    @pytest.mark.parametrize("rows", [{"id": "msvc-6.0"}, [{"name": "msvc-6.0"}], ["msvc-6.0"]])
+    @pytest.mark.parametrize(
+        "rows",
+        [
+            {"id": "msvc-6.0"},
+            [{"name": "msvc-6.0"}],
+            ["msvc-6.0"],
+            [{"id": "", "execution_status": "admitted"}],
+        ],
+    )
     def test_a_reply_that_is_not_a_compiler_list_is_a_protocol_error(
         self, monkeypatch: pytest.MonkeyPatch, rows: Any
     ) -> None:

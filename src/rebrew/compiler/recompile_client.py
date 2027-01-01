@@ -1485,7 +1485,7 @@ def _read_installed_compilers(url: str, client: HttpClient) -> frozenset[str] | 
     )
     rows: Any = payload if found else []
     if not isinstance(rows, list) or not all(
-        isinstance(row, dict) and isinstance(row.get("id"), str) for row in rows
+        isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"] for row in rows
     ):
         raise RecompileError(f"recompile {_COMPILERS_PATH} is not a compiler list", kind="protocol")
     admitted = frozenset(row["id"] for row in rows if row.get("execution_status") == _ADMITTED)

@@ -75,6 +75,7 @@ def test_mutated_seeds_keep_the_documented_verdict_shape(data: bytes) -> None:  
 
 @settings(max_examples=60, deadline=None)
 @given(_discovery_input())
+@example(b'\x00[{"id": "", "execution_status": "admitted"}]')
 def test_drawn_bodies_keep_the_closed_verdict_shape(data: bytes) -> None:  # type: ignore[misc]
     """Drawn JSON shapes: features stay known, ids stay admitted-only."""
     _run_one_input(data)
