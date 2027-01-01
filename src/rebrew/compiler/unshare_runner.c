@@ -2,7 +2,9 @@
 /* Experimental Linux runner for generated OCI profiles only.
  * `runner CONFIG` runs the profile process once. `runner --serve FD CONFIG`
  * keeps one sandbox, starts with that process, then serves one request at a
- * time from SOCK_SEQPACKET FD (see serve()). */
+ * time from SOCK_SEQPACKET FD (see serve()).
+ * `runner --staged-project CONFIG` admits a project mount at a path other than
+ * its source, which must be a private directory (see private_directory()). */
 #include <endian.h> /* htole32: the session status wire is little-endian */
 #include <errno.h>
 #include <fcntl.h>
@@ -178,7 +180,18 @@ static int namespace_flag(const char *s) {
   reject("namespace");
   return 0;
 }
-static json_object *validate_config(json_object *cfg) {
+/* A staged project's source: reached without a symlink, owned by the caller
+ * and closed to every other user. */
+static void private_directory(const char *path) {
+  char resolved[PATH_MAX];
+  struct stat st;
+  if (!realpath(path, resolved) || strcmp(path, resolved) || lstat(path, &st) ||
+      !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
+      ((unsigned)st.st_mode & 07777U) != 0700U) {
+    reject("staged project source (requires a private directory)");
+  }
+}
+static json_object *validate_config(json_object *cfg, bool staged_project) {
   if (!cfg) {
     reject("config.json");
   }
@@ -308,8 +321,13 @@ static json_object *validate_config(json_object *cfg) {
       (work_length >= 2 && !strcmp(work_destination + work_length - 2, "/."))) {
     reject("project mount overlaps runtime mount or is not canonical");
   }
-  if (strcmp(work_destination, "/work") &&
-      strcmp(work_destination, strfield(work, "source"))) {
+  if (staged_project) {
+    if (!strcmp(work_destination, "/work")) {
+      reject("staged project destination");
+    }
+    private_directory(strfield(work, "source"));
+  } else if (strcmp(work_destination, "/work") &&
+             strcmp(work_destination, strfield(work, "source"))) {
     reject("project mount must retain its host path");
   }
   const char *destinations[] = {"/proc",           "/dev",           "/dev/pts",
@@ -409,10 +427,10 @@ static json_object *validate_config(json_object *cfg) {
   }
   return cfg;
 }
-static json_object *load(const char *path) {
-  return validate_config(json_object_from_file(path));
+static json_object *load(const char *path, bool staged_project) {
+  return validate_config(json_object_from_file(path), staged_project);
 }
-static json_object *load_fd(int fd) {
+static json_object *load_fd(int fd, bool staged_project) {
   enum { CONFIG_MAX = 1024 * 1024 };
   char *buf = malloc((size_t)CONFIG_MAX + 1U);
   if (!buf) {
@@ -441,7 +459,7 @@ static json_object *load_fd(int fd) {
   json_object *cfg =
       memchr(buf, '\0', total) == NULL ? json_tokener_parse(buf) : NULL;
   free(buf);
-  return validate_config(cfg);
+  return validate_config(cfg, staged_project);
 }
 static const char *runtime_root;
 static int target_fd(int rootfd, const char *path) {
@@ -1100,6 +1118,7 @@ int main(int argc, char **argv) {
   int config_fd = -1;
   const char *stage_dir = NULL;
   const char *config_path = NULL;
+  bool staged_project = false;
   int i = 1;
   while (i < argc) {
     if (!strcmp(argv[i], "--serve") && i + 1 < argc && channel < 0) {
@@ -1122,23 +1141,25 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[i], "--stage") && i + 1 < argc && !stage_dir) {
       stage_dir = argv[i + 1];
       i += 2;
+    } else if (!strcmp(argv[i], "--staged-project") && !staged_project) {
+      staged_project = true;
+      i += 1;
     } else if (i == argc - 1 && config_fd < 0 && !stage_dir) {
       config_path = argv[i];
       i += 1;
     } else {
       if (fprintf(stderr,
-                  "usage: rebrew-unshare [--serve FD] (CONFIG | --config-fd "
-                  "FD --stage DIR)\n") < 0) {
+                  "usage: rebrew-unshare [--serve FD | --staged-project] "
+                  "(CONFIG | --config-fd FD --stage DIR)\n") < 0) {
         _exit(125);
       }
       return 125;
     }
   }
   if ((config_fd >= 0) != (stage_dir != NULL) ||
-      (config_fd < 0 && !config_path)) {
-    if (fprintf(stderr,
-                "usage: rebrew-unshare [--serve FD] (CONFIG | --config-fd FD "
-                "--stage DIR)\n") < 0) {
+      (config_fd < 0 && !config_path) || (staged_project && channel >= 0)) {
+    if (fprintf(stderr, "usage: rebrew-unshare [--serve FD | --staged-project] "
+                        "(CONFIG | --config-fd FD --stage DIR)\n") < 0) {
       _exit(125);
     }
     return 125;
@@ -1156,10 +1177,10 @@ int main(int argc, char **argv) {
   }
   json_object *cfg = NULL;
   if (config_fd >= 0) {
-    cfg = load_fd(config_fd);
+    cfg = load_fd(config_fd, staged_project);
     close(config_fd);
   } else {
-    cfg = load(config_path);
+    cfg = load(config_path, staged_project);
   }
   return run(cfg, config_path, stage_dir, channel);
 }

@@ -11,6 +11,7 @@ setup and first-run errors. [Workflow](WORKFLOW.md): daily matching, multiple ta
 - [CLI migration](CLI_MIGRATION.md) · routes renamed in the October 2026 reorganization
 - [Configuration](CONFIG.md) · `rebrew-project.toml` and environment variables
 - [Toolchains](TOOLCHAIN.md) · compiler profiles, image builds, and execution backends
+- [Compile actions](COMPILE_ACTIONS.md) · running unshare compiles through a build launcher
 - [decomp.me compilers](DECOMPME_COMPILERS.md) · compiler inventory and snippet research
 - [SDK media](SDK_MEDIA.md) · provenance and checksums for DirectX and Platform SDK media
 - [Xtensa](XTENSA.md) · ELF, XCC linking, and disassembly

@@ -829,6 +829,9 @@ rebrew receives.
   `rebrew build warm-sessions`, set for the command it runs. Unshare CMake
   bridge runs send their tool runs there; when nothing listens they warn and
   use a fresh sandbox. Do not set it yourself.
+- `REBREW_ACTION_SOCKET`: private socket of a build launcher that runs compiles
+  for Rebrew's unshare backend ([compile actions](COMPILE_ACTIONS.md)). The
+  launcher sets it for the command it wraps. Must be an absolute path.
 - `REBREW_COMPILER_RUNNER`: host PE runner path/name `msvc_env` writes into
   the compile subprocess env from `[compiler] runner`. The matcher ignores
   this env copy entirely. The runner in the compile argv comes from

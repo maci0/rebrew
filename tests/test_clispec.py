@@ -81,6 +81,7 @@ def test_schema_declares_passthrough_output_kinds(schema_document: dict) -> None
         "ops call",
         "ops serve",
         "sync watch",
+        "toolchain execute-action",
     ):
         assert commands[path]["output_kind"] == "opaque"
         assert commands[path]["cardinality"] == "stream"

@@ -1126,6 +1126,10 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
             "REBREW_UNSHARE_SESSIONS",
             partial(check_env_unix_socket_path, name="REBREW_UNSHARE_SESSIONS"),
         ),
+        (
+            "REBREW_ACTION_SOCKET",
+            partial(check_env_unix_socket_path, name="REBREW_ACTION_SOCKET"),
+        ),
         ("REBREW_REMOTE_COMPILES", check_env_remote_compiles_ledger),
         ("REBREW_RECOMPILE_ATTRIBUTION", check_env_recompile_attribution),
         (

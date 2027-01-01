@@ -415,6 +415,11 @@ when set, like the tool runs):
 Objects match a fresh-sandbox build byte for byte; MSVC records the object path,
 so compare objects compiled to the same `/Fo` path.
 
+### Compiles run by a build launcher
+
+A launcher that sets `REBREW_ACTION_SOCKET` is offered each eligible unshare
+compile and can decline it. See [compile actions](COMPILE_ACTIONS.md).
+
 ## MSVC6 Toolchain (Compile Backend)
 
 The `rebrew/msvc:6.0-win32` image supplies MSVC6 and its Wine runtime, run by

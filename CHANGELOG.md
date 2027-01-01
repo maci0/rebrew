@@ -6,6 +6,8 @@
 - **Fix:** Recording a SIZE removes the status `MISSING_SIZE`. `verify --fix-sizes` removes it from rows that already have a size, including library import stubs, and `lint` reports them as W039 ([#146](https://github.com/maci0/rebrew/issues/146)).
 - **Changed:** CMake compiles of one toolchain run concurrently on the Docker, Podman, Edera and sbx backends. Each `rebrew build driver` run gets a private copy of the toolchain's Wine prefix from a pool in `<prefix>/.jobs`, where they waited for one shared prefix before. LINK, LIB, RC and compiles with `/Zi`, `/ZI`, `/Gm`, `/Gi`, BCC32 `-H` or a response file still run one at a time. Windows hosts keep the shared prefix.
 - **Fix:** Wine prefix initialization of the CMake driver waits for the registry to be written and keeps Wine's own stamp. A failed or cancelled initialization no longer leaves a stamp that marks the prefix as ready.
+- **Added:** A build launcher can run compiles for the unshare backend. It sets `REBREW_ACTION_SOCKET`, and `rebrew build driver cl` and the compiles of `verify` and `test` offer it each action with its exact image, argv, guest paths, input digests and outputs. A declined, failed or incomplete action runs natively ([compile actions](docs/COMPILE_ACTIONS.md)).
+- **Added:** `rebrew toolchain execute-action` runs one such action on a worker: a JSON request with inline inputs on stdin, a JSON response on stdout. It uses an already prepared image in the unshare sandbox and accepts the compiles of `verify` and `test` and those of the CMake driver, whose requests name the project's guest path in `project_root` ([worker command](docs/COMPILE_ACTIONS.md#worker-command)).
 
 ## [6.195.0] - 2026-12-29
 

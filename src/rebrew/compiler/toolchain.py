@@ -2241,6 +2241,7 @@ class _ToolchainRun:
     __slots__ = (
         "args",
         "capture_image",
+        "compile_args",
         "execution_backend",
         "image_id",
         "mounts",
@@ -2265,6 +2266,7 @@ class _ToolchainRun:
         capture_image: bool,
         session: list[str] | None,
         project_root: Path | None = None,
+        compile_args: list[str] | None = None,
     ) -> None:
         self.spec = spec
         self.args = args
@@ -2277,6 +2279,7 @@ class _ToolchainRun:
         self.capture_image = capture_image
         self.session = session
         self.project_root = project_root
+        self.compile_args = compile_args
 
     @override
     def __repr__(self) -> str:
@@ -2399,6 +2402,21 @@ def image_uses_wine(spec: ToolchainSpec) -> bool:
     return image_pe_runner(spec) == "wine"
 
 
+IMAGE_WINE = "/usr/bin/wine"  # the rebrew base image installs wine here
+#: The images' wrapper that runs a native tool under the SOURCE_DATE_EPOCH clock.
+IMAGE_CLOCK = "/usr/local/bin/rebrew-clock"
+_PE_WRAPPER = (
+    '. /usr/local/lib/rebrew/wrapper-common.sh && REBREW_RUNNER_TIMEOUT=3600 rebrew_run "$@"'
+)
+
+
+def image_tool_command(tool: str, *, wine: bool, fixed_clock: bool) -> tuple[str, list[str]]:
+    """The entrypoint and leading arguments that run the image's PE *tool* for a build driver."""
+    if wine:
+        return (IMAGE_CLOCK, [IMAGE_WINE, tool]) if fixed_clock else (IMAGE_WINE, [tool])
+    return "/bin/sh", ["-c", _PE_WRAPPER, "sh", tool]
+
+
 def select_host_pe_runner(runner: str) -> str:
     """Apply a loader override while retaining a configured path for that loader."""
     from rebrew.config.env import pe_runner_name
@@ -2487,6 +2505,22 @@ def _prepare_workdir(run: _ToolchainRun) -> None:
         ) from exc
 
 
+def unshare_command(
+    spec: ToolchainSpec, args: list[str], env: dict[str, str]
+) -> tuple[str | None, list[str]]:
+    """The entrypoint and arguments an unshare compile of *args* runs under *env*."""
+    if (
+        env.get("REBREW_RUNNER") == "wibo"
+        and spec.family in ("msvc", "borland")
+        and spec.tool_root
+        and spec.image_entrypoint
+        in ("/usr/local/bin/cl", "/usr/local/bin/bcc", "/usr/local/bin/bcc32")
+    ):
+        tool_exe = "BCC32.EXE" if spec.family == "borland" else "CL.EXE"
+        return "/usr/local/bin/wibo", [(PurePosixPath(spec.tool_root) / tool_exe).as_posix(), *args]
+    return spec.image_entrypoint, args
+
+
 def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
     from rebrew.compiler.unshare import UnshareError, run_unshare
 
@@ -2514,17 +2548,28 @@ def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
     try:
         env = image_compile_env(spec)
         run.workdir.mkdir(parents=True, exist_ok=True)
-        entrypoint = spec.image_entrypoint
-        args = run.args
-        if (
-            env.get("REBREW_RUNNER") == "wibo"
-            and spec.family in ("msvc", "borland")
-            and spec.tool_root
-            and entrypoint in ("/usr/local/bin/cl", "/usr/local/bin/bcc", "/usr/local/bin/bcc32")
-        ):
-            tool_exe = "BCC32.EXE" if spec.family == "borland" else "CL.EXE"
-            entrypoint = "/usr/local/bin/wibo"
-            args = [(PurePosixPath(spec.tool_root) / tool_exe).as_posix(), *run.args]
+        entrypoint, args = unshare_command(spec, run.args, env)
+        if run.compile_args is not None and is_wine_32 and spec.family == "msvc" and entrypoint:
+            from rebrew.compiler.action import ResolvedCompile, offer_compile
+
+            done = offer_compile(
+                ResolvedCompile(
+                    toolchain=spec.name,
+                    image_id=admitted,
+                    runner=image_pe_runner(spec),
+                    command=[entrypoint, *args],
+                    args=run.compile_args,
+                    env=env,
+                    workdir=run.workdir,
+                    mounts=run.mounts,
+                    project_cwd=run.project_cwd,
+                    timeout=run.timeout,
+                )
+            )
+            if done is not None:
+                return RunResult(
+                    done.returncode, done.stdout, done.stderr, backend="unshare", image_id=admitted
+                )
         result = run_unshare(
             admitted,
             args,
@@ -2776,6 +2821,7 @@ def run_toolchain(
     capture_image: bool = False,
     session: list[str] | None = None,
     project_root: str | Path | None = None,
+    compile_args: list[str] | None = None,
 ) -> RunResult:
     """Invoke a toolchain's compiler on the local backend.
 
@@ -2833,6 +2879,10 @@ def run_toolchain(
             in a warm sandbox (:func:`rebrew.compiler.unshare.run_unshare`).
         project_root: Project root used to resolve relative ``host_path``
             entries in native toolchain overlays.
+        compile_args: The CL command line in *args* with POSIX paths and
+            response files expanded. Set by a compile-only caller, it lets an
+            unshare run be offered to an outer accelerator
+            (:mod:`rebrew.compiler.action`).
 
     Raises:
         ToolchainError: withdrawn profile (``kind="validation"``), bad
@@ -2862,6 +2912,7 @@ def run_toolchain(
         capture_image=capture_image,
         session=session,
         project_root=Path(project_root) if project_root is not None else None,
+        compile_args=compile_args,
     )
     if execution_backend == "host":
         return _run_host_compiler(run)
@@ -3029,6 +3080,8 @@ def check_experimental_unshare(spec: ToolchainSpec) -> None:
 
 __all__ = [
     "COMPILER_WITHDRAWN",
+    "IMAGE_CLOCK",
+    "IMAGE_WINE",
     "TOOLCHAINS",
     "TOOLCHAIN_ERROR_KINDS",
     "CompilerNotOffered",
@@ -3057,6 +3110,7 @@ __all__ = [
     "image_pe_runner",
     "image_present",
     "image_runner_override",
+    "image_tool_command",
     "image_uses_wine",
     "include_cache_scope",
     "invalidate_toolchain_digest",
@@ -3078,6 +3132,7 @@ __all__ = [
     "toolchain_from_toml",
     "toolchain_link_candidates",
     "unknown_toolchain",
+    "unshare_command",
     "unshare_image_id",
     "vendored_binary",
     "warm_session_scope",

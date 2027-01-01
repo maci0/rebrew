@@ -58,6 +58,7 @@ if TYPE_CHECKING:
     from rebrew.c_syntax.struct_recover import NoDecompilationError as NoDecompilationError
     from rebrew.compare.coff_reloc import CatalogScanError as CatalogScanError
     from rebrew.compare.coff_reloc import UnresolvedSymbolError as UnresolvedSymbolError
+    from rebrew.compiler.action import KeepLocal as KeepLocal
     from rebrew.compiler.compile import CompareResultError as CompareResultError
     from rebrew.compiler.delphi16 import Delphi16Error as Delphi16Error
     from rebrew.compiler.dosbox import DosboxError as DosboxError
@@ -340,6 +341,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "ExportParseError": ("rebrew.formats.binary_loader", "ExportParseError"),
     "FingerprintError": ("rebrew.binary.fingerprints", "FingerprintError"),
     "IdentifierRenameRefused": ("rebrew.source.c_rename", "IdentifierRenameRefused"),
+    "KeepLocal": ("rebrew.compiler.action", "KeepLocal"),
     "KunaNoBodyError": ("rebrew.decompiler", "KunaNoBodyError"),
     "KunaProcessError": ("rebrew.decompiler", "KunaProcessError"),
     "LibraryOverrideError": ("rebrew.metadata.functions", "LibraryOverrideError"),
@@ -474,6 +476,7 @@ __all__ = [
     "FingerprintError",
     "HostError",
     "IdentifierRenameRefused",
+    "KeepLocal",
     "KunaNoBodyError",
     "KunaProcessError",
     "LibIndexUnavailable",

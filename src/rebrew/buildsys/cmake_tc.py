@@ -53,14 +53,18 @@ lazy from typing import Any
 import typer
 
 lazy from rebrew.cli import console, error_exit, json_print, option_default, require_config
+lazy from rebrew.compiler.action import action_socket
 lazy from rebrew.compiler.temp_dirs import xdg_cache_home
 lazy from rebrew.compiler.toolchain import (
+    IMAGE_CLOCK,
+    IMAGE_WINE,
     ToolchainSpec,
     bind_mount,
     containerd_image_id,
     docker_hardening_args,
     image_compile_env,
     image_pe_runner,
+    image_tool_command,
     image_uses_wine,
     kill_container,
 )
@@ -218,16 +222,7 @@ def _cmake_c_compiler_versions() -> dict[str, str]:
     return out
 
 
-_WINE = "/usr/bin/wine"  # the rebrew base image installs wine here
 _WINESERVER = "/usr/bin/wineserver"
-#: Waits for wineserver: it writes the registry only when it exits, and the
-#: container's end kills it.
-_WINEBOOT = f'{_WINE} "$@" && exec {_WINESERVER} -w'
-#: The images' wrapper that runs a native tool under the SOURCE_DATE_EPOCH clock.
-_CLOCK = "/usr/local/bin/rebrew-clock"
-_PE_WRAPPER = (
-    '. /usr/local/lib/rebrew/wrapper-common.sh && REBREW_RUNNER_TIMEOUT=3600 rebrew_run "$@"'
-)
 
 
 # ---------------------------------------------------------------------------
@@ -503,7 +498,9 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
                     "--",
                     spec.image,
                     "-c",
-                    _WINEBOOT,
+                    # Wait for wineserver: it writes the registry only when it
+                    # exits, and the container's end kills it.
+                    f'{IMAGE_WINE} "$@" && exec {_WINESERVER} -w',
                     "sh",
                     "wineboot",
                     "-u",
@@ -970,11 +967,9 @@ def _tool_command(
         tool = (root / exes[mode]).as_posix()
     else:
         raise ConfigError(f"toolchain {spec.name!r} has no {mode} tool in the CMake bridge")
-    if wine:
-        if mode == "rc":
-            tool = _to_w(tool)
-        return (_CLOCK, [_WINE, tool]) if fixed_clock else (_WINE, [tool])
-    return "/bin/sh", ["-c", _PE_WRAPPER, "sh", tool]
+    if wine and mode == "rc":
+        tool = _to_w(tool)
+    return image_tool_command(tool, wine=wine, fixed_clock=fixed_clock)
 
 
 def _unshare_run(
@@ -997,13 +992,19 @@ def _unshare_run(
     wine = image_uses_wine(spec)
     entrypoint, command = _tool_command(spec, ToolMode(mode), wine, epoch is not None)
     if wine:
-        session: list[str] | None = ([_CLOCK] if epoch is not None else []) + [_WINESERVER, "-p"]
+        session: list[str] | None = ([IMAGE_CLOCK] if epoch is not None else []) + [
+            _WINESERVER,
+            "-p",
+        ]
     elif os.environ.get(SESSIONS_ENV) or in_warm_session_scope():
         session = ["/bin/true"]
     else:
         session = None
     with _response_dir(spec, mode, args, root) as rsp_dir:
         command.extend(_container_args(spec, mode, args, Path(rsp_dir) if rsp_dir else None, root))
+        # A response file's quoting is not parsed; such a compile stays local.
+        offered = mode == "cl" and rsp_dir is None and action_socket()
+        options: dict[str, Any] = {"compile_args": args} if offered else {}
         result = run_toolchain(
             replace(spec, image_entrypoint=entrypoint),
             command,
@@ -1013,6 +1014,7 @@ def _unshare_run(
             execution_backend="unshare",
             timeout=3600,
             session=session,
+            **options,
         )
     sys.stdout.write((result.stdout + result.stderr).replace("\r", ""))
     sys.stdout.flush()
