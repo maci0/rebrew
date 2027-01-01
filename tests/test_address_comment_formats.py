@@ -103,6 +103,65 @@ class TestCommentFormats:
         assert [(a.name, a.va) for a in anchors] == [("Run", 0x1000), ("TForm.Click", 0x2000)]
         assert add_address_anchor(source, "MAIN", 0x1000, "Run", syntax=syntax) == source
 
+    def test_delphi_directives_after_heading_and_top_level_var_anchors(self) -> None:
+        syntax = AddressCommentFormat(style="delphi")
+        source = (
+            "unit U;\n"
+            "interface\n"
+            "var\n"
+            "  { ADDRESS: MAIN 0x00221000 }\n"
+            "  GlobalPtr: Pointer;\n"
+            "  { ADDRESS: MAIN 0x00221004 }\n"
+            "  GlobalCount: Integer;\n"
+            "procedure Run;\n"
+            "implementation\n"
+            "{ ADDRESS: MAIN 0x00010000 }\n"
+            "procedure Run;\n"
+            "{$IFDEF PLUS}\n"
+            "var\n"
+            "  LocalVal: Integer;\n"
+            "{$ENDIF}\n"
+            "begin\n"
+            "end;\n"
+            "{ ADDRESS: MAIN 0x00010020 }\n"
+            "procedure WithNested;\n"
+            "{$F-}\n"
+            "  { ADDRESS: MAIN 0x00010010 }\n"
+            "  procedure Helper;\n"
+            "  begin\n"
+            "  end;\n"
+            "begin\n"
+            "  Helper;\n"
+            "end;\n"
+            "end.\n"
+        )
+        anchors = parse_address_anchors(source, syntax=syntax)
+        assert [(a.name, a.kind, a.va) for a in anchors] == [
+            ("GlobalPtr", "DATA", 0x00221000),
+            ("GlobalCount", "DATA", 0x00221004),
+            ("Run", "FUNCTION", 0x00010000),
+            ("WithNested", "FUNCTION", 0x00010020),
+            ("Helper", "FUNCTION", 0x00010010),
+        ]
+        # Local var inside a routine body must not be indexed as a top-level DATA anchor.
+        local_var_source = (
+            "unit U;\n"
+            "implementation\n"
+            "procedure Run;\n"
+            "var\n"
+            "  { ADDRESS: MAIN 0x00221000 }\n"
+            "  LocalVal: Integer;\n"
+            "begin\n"
+            "end;\n"
+            "end.\n"
+        )
+        with pytest.raises(ValueError, match="exactly one"):
+            parse_address_anchors(local_var_source, syntax=syntax)
+        dpr_source = "{ ADDRESS: MAIN 0x00000043 }\nprogram HOLIDAY;\nbegin\nend.\n"
+        assert [
+            (a.name, a.kind, a.va) for a in parse_address_anchors(dpr_source, syntax=syntax)
+        ] == [("HOLIDAY", "FUNCTION", 0x00000043)]
+
     @pytest.mark.parametrize(
         "following",
         [

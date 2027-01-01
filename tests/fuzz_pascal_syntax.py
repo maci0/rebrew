@@ -78,7 +78,7 @@ def run_one_input(data: bytes) -> None:
     for line, rows in declarations.items():
         assert 1 <= line <= line_count
         for name, kind, prototype in rows:
-            assert kind == "FUNCTION" and prototype == ""
+            assert kind in ("FUNCTION", "DATA") and prototype == ""
             assert name and name.isascii()
             assert all(part.isidentifier() for part in name.split("."))
             # A heading keyword inside a masked token never reaches the
@@ -97,7 +97,7 @@ def run_one_input(data: bytes) -> None:
     except ValueError:
         return
     for anchor in anchors:
-        assert anchor.kind == "FUNCTION"
+        assert anchor.kind in ("FUNCTION", "DATA")
         assert anchor.line < anchor.definition_line
         assert anchor.name.encode("ascii") in bytes(masked)
         indexed = {name for rows in declarations.values() for name, _k, _p in rows}
