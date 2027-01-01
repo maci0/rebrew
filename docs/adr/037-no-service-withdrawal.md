@@ -55,5 +55,5 @@ added.
 - A long-lived host that must withdraw or replace services while consumers
   run (a hot-reloading dashboard, for example) needs a new ADR before the
   runtime grows that layer again.
-- The [Cordis guide](../CORDIS.md) and [tutorial](../CORDIS_TUTORIAL.md)
+- The [Cordis guide](../contributing/CORDIS.md) and [tutorial](../contributing/CORDIS_TUTORIAL.md)
   document the remaining contracts.

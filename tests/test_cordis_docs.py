@@ -42,7 +42,7 @@ def _blocks(path: Path, language: str) -> list[str]:
 
 class TestCordisTutorial:
     def test_example_matches_transcript(self, capsys: pytest.CaptureFixture[str]) -> None:
-        path = Path(__file__).resolve().parents[1] / "docs" / "CORDIS_TUTORIAL.md"
+        path = Path(__file__).resolve().parents[1] / "docs" / "contributing" / "CORDIS_TUTORIAL.md"
         examples = _blocks(path, "python")
         transcripts = _blocks(path, "text")
         assert examples and len(examples) == len(transcripts)
@@ -53,7 +53,7 @@ class TestCordisTutorial:
             assert captured.err == ""
 
     def test_cli_recipe_mounts_and_unmounts(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        path = Path(__file__).resolve().parents[1] / "docs" / "CORDIS.md"
+        path = Path(__file__).resolve().parents[1] / "docs" / "contributing" / "CORDIS.md"
         module = ModuleType("rebrew_hello")
         exec(compile(_blocks(path, "python")[0], str(path), "exec"), module.__dict__)  # ruff: ignore[exec] -- exec compiles the documented recipe under test
         monkeypatch.setitem(sys.modules, module.__name__, module)
@@ -80,7 +80,7 @@ class TestCordisTutorial:
             host.dispose()
 
     def test_resource_recipe_withdraws_binding_and_removes_directory(self) -> None:
-        path = Path(__file__).resolve().parents[1] / "docs" / "CORDIS.md"
+        path = Path(__file__).resolve().parents[1] / "docs" / "contributing" / "CORDIS.md"
         namespace: dict[str, Any] = {"__name__": "__main__"}
         exec(compile(_blocks(path, "python")[1], str(path), "exec"), namespace)  # ruff: ignore[exec] -- exec compiles the documented recipe under test
         directory = namespace["path"]

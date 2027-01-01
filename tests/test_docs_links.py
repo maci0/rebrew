@@ -31,7 +31,7 @@ RULE_FILES = (
     "CHANGELOG.md",
 )
 
-_EXCLUDED = {"SECURITY.md", "THREAT_MODEL.md"}
+_EXCLUDED = {"SECURITY.md", "THREAT_MODEL.md", "THREAT_MODEL_REVIEWS.md"}
 _HEADING = re.compile(r"#{1,6}\s+(.+)")
 _ID_ATTR = re.compile(r'id="([^"]+)"')
 _HTML_TAG = re.compile(r"<[^>]+>")
@@ -168,3 +168,27 @@ def test_relative_doc_anchors_resolve() -> None:
         if target.exists() and fragment not in _anchors(target)
     ]
     assert not broken, "markdown anchors into this repository do not resolve:\n" + "\n".join(broken)
+
+
+def test_every_docs_page_is_indexed() -> None:
+    """``docs/README.md`` or a ``README.md`` above a page links to it."""
+    docs = ROOT / "docs"
+    linked: dict[Path, set[Path]] = {
+        index: {
+            _resolved_link(index.parent, target.partition("#")[0])
+            for _label, target in _LINK.findall(_doc_text(index))
+            if "://" not in target
+        }
+        for index in docs.rglob("README.md")
+    }
+    missing = [
+        page.relative_to(docs).as_posix()
+        for page in sorted(docs.rglob("*.md"))
+        if page not in (docs / "README.md", docs / "AGENTS.md")
+        and not any(
+            page.resolve() in targets
+            for index, targets in linked.items()
+            if index != page and page.is_relative_to(index.parent)
+        )
+    ]
+    assert missing == [], f"link these pages from an index: {missing}"

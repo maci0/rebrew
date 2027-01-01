@@ -1558,7 +1558,7 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-  # Contract smoke: CLI surfaces for the high-value gates documented in docs/CI.md.
+  # Contract smoke: CLI surfaces for the high-value gates documented in docs/contributing/CI.md.
   # These do not require a target binary: only that the options exist and help text
   # matches the public contract. Full verify/round-trip runs live in workspace CI.
   cli-contract:

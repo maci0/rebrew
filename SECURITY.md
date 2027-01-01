@@ -1367,7 +1367,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   freshness (`make gen-dispatch-schema-check`, commit 33b05ae32).
   `tests/fuzz_checked_cflags.py` (commit 4c8ccba49) fuzzes the caller-supplied
   cflags gate described above; see
-  [the threat model](docs/THREAT_MODEL.md#9-review-ledger).
+  [the threat model](docs/THREAT_MODEL_REVIEWS.md).
 - **Post-sync hardening (2026-12-13, commits since 8dd4aff7e).**
   A present `REBREW_LLM_ENDPOINT`/`REBREW_LLM_MODEL` wins over `[llm]` TOML
   (empty disables/clears; commit 3b8d1311f, `load_config` in
@@ -1387,7 +1387,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   e01a727ef), and non-UTF-8 names hash via `surrogatepass` instead of
   crashing (commits df68e7134/e01a727ef). Post-sync CI uv runs pass
   `--offline` (commit d9da9e35a); see
-  [the threat model](docs/THREAT_MODEL.md#9-review-ledger).
+  [the threat model](docs/THREAT_MODEL_REVIEWS.md).
 - **Post-sync hardening (2026-12-12).** Toolchain pin lookup
   (`live_commit_sha` in `src/rebrew/toolchain_cli/updates.py`, commit
   767f07673) segment-validates and quotes owner/repo/branch (branch keeps
@@ -1413,7 +1413,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   longer skips on early return at four sites (commit a7e36b7e7), and
   non-ASCII/surrogate paths round-trip instead of crashing (commit
   e8286b366). See the dated ledger in
-  [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
+  [`THREAT_MODEL_REVIEWS.md`](docs/THREAT_MODEL_REVIEWS.md).
 - **Post-sync hardening (2026-12-13, commits since a229a4095).**
   Unknown query parameters on `/api/summary` and `/api/sections` answer
   400 `invalid_status` (`_SUMMARY_QUERY_PARAMS`/`_SECTION_QUERY_PARAMS`
@@ -1431,7 +1431,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (commit 1dc8954df); the compile cache is at schema 21, retiring
   pre-`arg_style` entries (commits 5438365d9/5d147d921); post-sync CI
   `uv run` steps pass `--offline` (commit d9da9e35a). See the dated
-  ledger in [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
+  ledger in [`THREAT_MODEL_REVIEWS.md`](docs/THREAT_MODEL_REVIEWS.md).
 - **Post-sync hardening (2026-12-13, commits since 42e4e5d90).**
   Loopback classification is one shared pair (`is_loopback_host` in
   `src/rebrew/config/env.py`, `is_loopback_bind_host` in
@@ -1452,7 +1452,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   42eb9f8a0). Linker symbol tokens are quote-bounded and fuzzed
   (`tests/fuzz_gen_stubs.py`, `tests/fuzz_symbol_addrs.py`, commit
   d23336547). Dated evidence in
-  [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
+  [`THREAT_MODEL_REVIEWS.md`](docs/THREAT_MODEL_REVIEWS.md).
 - **Post-sync hardening (2026-12-13, commits since ddc4aaeed).**
   Non-http(s) URL userinfo is dropped whole from retained logs
   (`ssh://alice@host/…`, `ftp://user:pass@host/…` no longer keep the
@@ -1474,7 +1474,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `errors="replace"` compile ledgers, `utf-8-sig` checkpoint
   exceptions). Metadata names fold by the path parser's case rules
   (`_is_src_dir`/`_is_functions_store`, commit 6c55900c7).
-  See the dated ledger in [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) §9.
+  See the dated ledger in [`THREAT_MODEL_REVIEWS.md`](docs/THREAT_MODEL_REVIEWS.md).
 - **Post-sync hardening (2026-12-13, commits since 6d639b3bd).**
   Restored junit records are capped and DTD-refused before parse
   (commit 3b8e747e8: `_parse_junit` in `tools/coverage_shards.py`

@@ -259,7 +259,12 @@ def _current_docs() -> list[Path]:
     docs = _REPO_ROOT / "docs"
     proposals = {"ROADMAP.md", "IDEAS-GUILD.md"}
     return [
-        *(p for p in sorted(docs.glob("*.md")) if p.name not in proposals),
+        *(
+            p
+            for folder in (docs, docs / "contributing", docs / "performance", docs / "research")
+            for p in sorted(folder.glob("*.md"))
+            if p.name not in proposals
+        ),
         *(p for p in sorted((docs / "prd").glob("*.md")) if p.name[:2] not in {"00", "09"}),
         *(
             _REPO_ROOT / name

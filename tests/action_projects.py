@@ -1,4 +1,4 @@
-"""Create isolated synthetic projects for the CLI observations in docs/PERFORMANCE_ACTIONS.md."""
+"""Create isolated synthetic projects for the CLI observations in docs/performance/ACTIONS.md."""
 
 import argparse
 import json

@@ -136,7 +136,7 @@ def main() -> int:
     parser.add_argument(
         "--commands",
         type=Path,
-        default=Path(__file__).parents[1] / "docs" / "PERFORMANCE_GUILD_COMMANDS.tsv",
+        default=Path(__file__).parents[1] / "docs" / "performance" / "GUILD_COMMANDS.tsv",
     )
     parser.add_argument("--match", default=".", help="regular expression selecting invocations")
     parser.add_argument(

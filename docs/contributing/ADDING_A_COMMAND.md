@@ -5,7 +5,7 @@ Add a root command (`rebrew <name>`) or domain operation (`rebrew build <name>`)
 ## 1. Module
 
 Put the module in its subpackage under `src/rebrew/`, or at the package root
-for a standalone workflow. Follow [CLI conventions](../AGENTS.md#cli-conventions).
+for a standalone workflow. Follow [CLI conventions](../../AGENTS.md#cli-conventions).
 Give the module a docstring, use `console` from `rebrew.cli` (the shared
 `_TargetSafeConsole` defined in `rebrew.utils`), and put `Examples:`
 in `app = typer.Typer(..., epilog=...)`. Define `main_entry()` at module scope
@@ -22,7 +22,7 @@ Conventions (`tests/test_cli_contract.py` and CLI review flag drift):
 
 - `TargetOption` + `require_config()`: never build config manually.
 - Param order, selection-flag helpers, exact help strings, help panels, output
-  and `error_exit`: [CLI conventions](../AGENTS.md#cli-conventions).
+  and `error_exit`: [CLI conventions](../../AGENTS.md#cli-conventions).
 - Group landing pages stay concise: a clear purpose, copyable examples, and
   accurate preview/write behavior. Do not advertise parent flags removed when
   an operation became a subcommand.
@@ -35,7 +35,7 @@ Conventions (`tests/test_cli_contract.py` and CLI review flag drift):
 
 Review the [Command Line Interface Guidelines](https://clig.dev/) for help,
 diagnostics, and terminal behavior. Check the [CLI Spec](https://clispec.dev/)
-output with `rebrew schema <route>`. Update [`clispec.py`](../src/rebrew/clispec.py)
+output with `rebrew schema <route>`. Update [`clispec.py`](../../src/rebrew/clispec.py)
 when a route needs a different effect classification, output fields or schema,
 or an interaction contract. Declare and exercise paging and field selection
 for unbounded collections.
@@ -61,7 +61,7 @@ only while those services are provided. See the
 [tutorial](CORDIS_TUTORIAL.md) for a complete lifetime. Do not add a parallel
 dispatcher or a compatibility alias.
 
-Leave `pyproject.toml` `[project.scripts]` alone ([CLI conventions](../AGENTS.md#cli-conventions)). `main_entry()` supports
+Leave `pyproject.toml` `[project.scripts]` alone ([CLI conventions](../../AGENTS.md#cli-conventions)). `main_entry()` supports
 direct module execution for development, not another installed executable.
 
 Third-party commands register through `rebrew.commands` (callables) or
@@ -83,7 +83,7 @@ names that collide with built-ins.
   Then regenerate the rendered copies
   ([generated surfaces](STYLE.md#maintain-the-generated-surfaces)).
 - Moving an existing route: update its CLI reference, canonical skills and
-  rendered copies, generated callers, and [migration guidance](CLI_MIGRATION.md)
+  rendered copies, generated callers, and [migration guidance](../CLI_MIGRATION.md)
   together.
 - Add one `CHANGELOG.md` Unreleased entry under Added for new commands, Changed for moved routes, or Fixed for fixes.
 
@@ -101,7 +101,7 @@ names that collide with built-ins.
 
 ## 5. Verify
 
-After `make setup` (bootstrap in [CONTRIBUTING.md](../CONTRIBUTING.md#bootstrap-clean-clone)):
+After `make setup` (bootstrap in [CONTRIBUTING.md](../../CONTRIBUTING.md#bootstrap-clean-clone)):
 
 ```bash
 uv run --frozen --managed-python --python 3.15.3 rebrew <route> --help  # replace with the complete route, such as build layout

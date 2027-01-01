@@ -97,9 +97,9 @@ RULE_FILES = (
 CONTRIBUTOR_DOCS = (
     ROOT / "README.md",
     ROOT / "CONTRIBUTING.md",
-    ROOT / "docs" / "ADDING_A_COMMAND.md",
-    ROOT / "docs" / "CI.md",
-    ROOT / "docs" / "DEVELOPMENT.md",
+    ROOT / "docs" / "contributing" / "ADDING_A_COMMAND.md",
+    ROOT / "docs" / "contributing" / "CI.md",
+    ROOT / "docs" / "contributing" / "DEVELOPMENT.md",
 )
 
 

@@ -220,8 +220,8 @@ first argument after root options (`-o`/`--output`, `-v`, `-q`, `-V`,
 root and imports no other command modules. No command, root `--help`, a
 plugin, or an unknown name or option triggers full composition. Built-ins win
 name collisions; only full composition warns about the skipped plugin.
-The [Cordis guide](CORDIS.md) owns dependency, ownership, failure, and
-teardown contracts; the [tutorial](CORDIS_TUTORIAL.md) runs them end to end.
+The [Cordis guide](contributing/CORDIS.md) owns dependency, ownership, failure, and
+teardown contracts; the [tutorial](contributing/CORDIS_TUTORIAL.md) runs them end to end.
 
 A CLI plugin whose module fails to import becomes a stub command reporting the
 missing dependency (exit 2), as built-ins do when an optional dependency is
@@ -5718,7 +5718,7 @@ Exit 0 only when `mismatches` is empty **and** SHA-256(reasm) equals the origina
 `--strict-catalog` also fails on non-empty `skipped_catalog`. Passthrough
 keeps the SHA equal when a splice is skipped; compile/drift failures still
 exit 1. Workspace CI recipes (`verify --compare`,
-`rebrew build round-trip --strict-catalog`): [CI.md](CI.md).
+`rebrew build round-trip --strict-catalog`): [CI.md](contributing/CI.md).
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -8593,7 +8593,7 @@ Op details the contract leaves open:
   its cap answers 400 `invalid-request` naming the cap. At both caps the search
   compiles at most 10,000 candidates plus the champion once more, about 1,460 s
   at the measured 585 ms per compile and compare
-  ([PERFORMANCE.md](PERFORMANCE.md)) over the GA's default 4 parallel jobs,
+  ([performance notes](PERFORMANCE.md)) over the GA's default 4 parallel jobs,
   inside the op's 3600 s deadline.
 - `rebrew.retained_source_operation` `variants` and `decompme` write the candidate over `source` verbatim. When
   its own `ADDRESS` comment for `va` names the function other than the registry does, the private copy's
@@ -8926,7 +8926,7 @@ not enforced rules). `--min-lines` selects files with at least N lines
 ## Examples
 
 Workflows: [Getting started](GETTING_STARTED.md),
-[matching and verification](WORKFLOW.md), [project CI](CI.md#project--workspace-ci).
+[matching and verification](WORKFLOW.md), [project CI](contributing/CI.md#project--workspace-ci).
 Each command section lists its options and details.
 
 ## Internal Modules

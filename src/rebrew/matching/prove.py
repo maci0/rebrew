@@ -1827,7 +1827,7 @@ def main(
         def _retest() -> None:
             # Re-run the full single-function prove path; --watch must not nest. Forward every
             # CLI param: direct main() re-entry receives a truthy OptionInfo for each omission
-            # (docs/DEVELOPMENT.md).
+            # (docs/contributing/DEVELOPMENT.md).
             main(
                 source=source,
                 all_sources=all_sources,

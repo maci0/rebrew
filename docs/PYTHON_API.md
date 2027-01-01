@@ -55,8 +55,8 @@ a `CompareResult`. Read `matched`, `status` (`CompareStatus`), `delta`,
 Import remote compilation from `rebrew.compiler.recompile_client`, registry
 and plugin APIs from `rebrew.registry` and `rebrew.app.plugin`, workspace
 helpers from `rebrew.workspace`, and GA matching from `rebrew.matcher`.
-For component declarations, scoped contexts, and teardown, see the [Cordis guide](CORDIS.md).
-The [tutorial](CORDIS_TUTORIAL.md) exercises provider replacement with the public API.
+For component declarations, scoped contexts, and teardown, see the [Cordis guide](contributing/CORDIS.md).
+The [tutorial](contributing/CORDIS_TUTORIAL.md) exercises provider replacement with the public API.
 
 ## Errors and retry decisions
 

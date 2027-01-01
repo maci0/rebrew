@@ -8,6 +8,7 @@
 - **Fix:** Wine prefix initialization of the CMake driver waits for the registry to be written and keeps Wine's own stamp. A failed or cancelled initialization no longer leaves a stamp that marks the prefix as ready.
 - **Added:** A build launcher can run compiles for the unshare backend. It sets `REBREW_ACTION_SOCKET`, and `rebrew build driver cl` and the compiles of `verify` and `test` offer it each action with its exact image, argv, guest paths, input digests and outputs. A declined, failed or incomplete action runs natively ([compile actions](docs/COMPILE_ACTIONS.md)).
 - **Added:** `rebrew toolchain execute-action` runs one such action on a worker: a JSON request with inline inputs on stdin, a JSON response on stdout. It uses an already prepared image in the unshare sandbox and accepts the compiles of `verify` and `test` and those of the CMake driver, whose requests name the project's guest path in `project_root` ([worker command](docs/COMPILE_ACTIONS.md#worker-command)).
+- **Docs:** Contributor guides moved to `docs/contributing/`, the roadmap and campaign findings to `docs/research/`, and performance studies and data to `docs/performance/`. The threat model's dated review passes are in `docs/THREAT_MODEL_REVIEWS.md`. Reference pages directly in `docs/` keep their paths.
 
 ## [6.195.0] - 2026-12-29
 

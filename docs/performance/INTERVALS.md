@@ -1,6 +1,6 @@
 # Nested coverage, inventory merges and embedded data
 
-[Raw samples and profiles](PERFORMANCE_INTERVALS.json) compare `93383deab`
+[Raw samples and profiles](INTERVALS.json) compare `93383deab`
 with `601cc376e` for the grid, `2bc8a1f4c` for inventory repair,
 `cd3b2ba88` for status and `246fb28d2` for verified extent previews.
 
@@ -119,7 +119,7 @@ base=$(mktemp -d)
 git archive 93383deab src | tar -xC "$base"
 taskset -c 3 .venv/bin/python tools/bench_scaling.py --base "$base" \
   --revision 93383deab --cases nested grid merge replay embedded linked preview stale >build/intervals.json
-.venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_INTERVALS.json build/performance-intervals.html
+.venv/bin/python tools/plot_scaling.py docs/performance/INTERVALS.json build/performance-intervals.html
 make test-one T='tests/test_status.py tests/test_bench_scaling.py tests/test_hotpath_work.py tests/test_inventory_repair.py tests/test_catalog_grid.py tests/test_catalog_sparse.py tests/test_property_parsers.py tests/test_guild_tooling.py' FLAGS=-q
 ```
 
