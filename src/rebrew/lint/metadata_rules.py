@@ -20,6 +20,7 @@ lazy from rebrew.metadata.functions import (
     FUNCTION_IDENTITY_FIELDS,
     METADATA_FIELDS,
     canonical_status,
+    has_answered_missing_size,
 )
 lazy from rebrew.metadata.source_provenance import (
     SOURCE_PROVENANCE_FILENAME,
@@ -75,6 +76,7 @@ __all__ = [
     "check_W036_stray_metadata_store",
     "check_W037_data_definition",
     "check_W038_data_row_overlap",
+    "check_W039_answered_missing_size",
     "check_config_rules",
     "check_format_errors",
     "store_cache_digest",
@@ -1687,6 +1689,37 @@ def check_W038_data_row_overlap(
     res = LintResult((Path(cfg.metadata_dir) / DATA_METADATA_FILENAME).resolve())
     for problem in problems:
         res.warning(1, "W038", problem)
+    return [res]
+
+
+def check_W039_answered_missing_size(
+    cfg: ProjectConfig,
+    *,
+    preloaded_metadata: dict[tuple[str, int], dict[str, Any]] | None = None,
+) -> list[LintResult]:
+    """W039: a function row says ``MISSING_SIZE`` although it stores a size.
+
+    Size writers drop the status now. Rows written before that keep it, and a
+    LIBRARY row has no body whose comparison would replace it.
+    """
+    from rebrew.metadata.functions import METADATA_FILENAME, load_metadata
+
+    entries = (
+        preloaded_metadata
+        if preloaded_metadata is not None
+        else load_metadata(cfg.metadata_dir, deepcopy=False, slim=True)
+    )
+    rows = sorted(key for key, entry in entries.items() if has_answered_missing_size(entry))
+    if not rows:
+        return []
+    res = LintResult((Path(cfg.metadata_dir) / METADATA_FILENAME).resolve())
+    for module, va in rows:
+        res.warning(
+            1,
+            "W039",
+            f"{untrusted_ident(module)}.0x{va:08x} has status MISSING_SIZE and size "
+            f"{entries[module, va]['size']}; remove the status with rebrew verify --fix-sizes",
+        )
     return [res]
 
 

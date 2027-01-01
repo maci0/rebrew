@@ -710,7 +710,7 @@ and `rebrew source import-splat` can scaffold `STUB`. Lint never writes STATUS.
 The status writer keeps parked `SKIP`, keeps `STUB` against `MISSING_SIZE`
 (no body was measured), and protects earned `EXACT`, `RELOC` and `PROVEN` against
 tooling failures. An accepted byte verdict replaces `PROVEN`; `force=True`
-bypasses the guards.
+bypasses the guards. Recording a positive SIZE removes `MISSING_SIZE`.
 
 Blockers are managed by `rebrew blocker set`/`clear`, `rebrew diff --fix-blocker`,
 `rebrew diagnose near --fix-blocker` (leaves `blocker_delta` alone), and

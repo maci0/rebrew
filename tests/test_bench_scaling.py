@@ -40,21 +40,23 @@ class TestScaling:
     @pytest.mark.parametrize(
         "study",
         [
-            "PERFORMANCE_SCALING",
-            "PERFORMANCE_FOLLOWUP",
-            "PERFORMANCE_100B",
-            "PERFORMANCE_CONTRACTS",
-            "PERFORMANCE_CONTRACT_MEMORY",
-            "PERFORMANCE_BOUNDS",
-            "PERFORMANCE_SPARSE",
-            "PERFORMANCE_INTERVALS",
-            "PERFORMANCE_JSON",
+            "SCALING",
+            "FOLLOWUP",
+            "100B",
+            "CONTRACTS",
+            "CONTRACT_MEMORY",
+            "BOUNDS",
+            "SPARSE",
+            "INTERVALS",
+            "JSON",
         ],
     )
     def test_offline_report(self, tmp_path: Path, study: str) -> None:
         source = tmp_path / "study.json"
         output = tmp_path / "study.html"
-        record = json.loads((_ROOT / "docs" / f"{study}.json").read_text(encoding="utf-8"))
+        record = json.loads(
+            (_ROOT / "docs" / "performance" / f"{study}.json").read_text(encoding="utf-8")
+        )
         record["host"] = "<host>"
         source.write_text(json.dumps(record), encoding="utf-8")
         subprocess.run(
@@ -67,7 +69,7 @@ class TestScaling:
         assert "&lt;host&gt;" in page and "<host>" not in page
         for note in record.get("notes", {}).values():
             assert note in page
-        if study == "PERFORMANCE_100B":
+        if study == "100B":
             assert 'text-anchor="end">0</text>' in page
         assert page.count("<section ") == len(cases)
         assert page.count("100,000,000,000</th>") == len(cases)
@@ -78,7 +80,7 @@ class TestScaling:
     def test_cli_observations(self, tmp_path: Path) -> None:
         import csv
 
-        sources = [_ROOT / "docs" / f"PERFORMANCE_{s}.tsv" for s in ("ACTIONS", "FIXTURES")]
+        sources = [_ROOT / "docs" / "performance" / f"{s}.tsv" for s in ("ACTIONS", "FIXTURES")]
         counts = []
         for source in sources:
             with source.open(encoding="utf-8") as stream:

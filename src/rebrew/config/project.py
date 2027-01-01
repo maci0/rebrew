@@ -102,7 +102,12 @@ lazy from rebrew.errors import (
     ConfigKeyError,
     ConfigNotFoundError,
 )
-lazy from rebrew.metadata.storage import backend_routes, metadata_fingerprint, metadata_store
+lazy from rebrew.metadata.storage import (
+    backend_routes,
+    database_token,
+    metadata_fingerprint,
+    metadata_store,
+)
 lazy from rebrew.utils import (
     BYTES_PER_MIB,
     COMPILER_EXECUTION_BACKENDS,
@@ -742,6 +747,15 @@ class ProjectConfig:
                             st_root.st_size,
                         ),
                     )
+        # Every candidate's document is a row of the one database in the root, so the
+        # database's own token covers them all without opening it.
+        if (
+            self.root is not None
+            and self.metadata_read_backends == ("sqlite",)
+            and self.metadata_write_backends == ("sqlite",)
+            and (database := database_token(self.root)) is not None
+        ):
+            return database
         stamp: list[Any] = []
         toml_only = self.metadata_read_backends == ("toml",) and self.metadata_write_backends == (
             "toml",

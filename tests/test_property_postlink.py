@@ -167,9 +167,7 @@ def _layout_and_built(draw: st.DrawFn) -> tuple[bytes, LayoutMetadata, BinaryInf
     return built, meta, info
 
 
-@settings(max_examples=300, deadline=None)
-@given(_layout_and_built())
-def test_map_coverage_counts_are_well_formed(  # type: ignore[misc]
+def _check_map_coverage_counts_are_well_formed(  # type: ignore[misc]
     data: tuple[bytes, LayoutMetadata, BinaryInfo],
 ) -> None:
     """Fuzz: a forged layout package against an arbitrary built image.  The
@@ -221,9 +219,7 @@ def test_map_coverage_validates_a_call_context(built: bytes, pre: int, suf: int)
         assert map_coverage(bytes(body), meta, info) == (0, 0, expected, 1)
 
 
-@settings(max_examples=200, deadline=None)
-@given(_layout_and_built())
-def test_check_text_alignment_agrees_with_coverage(  # type: ignore[misc]
+def _check_check_text_alignment_agrees_with_coverage(  # type: ignore[misc]
     data: tuple[bytes, LayoutMetadata, BinaryInfo],
 ) -> None:
     """``check_text_alignment`` breaks the build on exactly the ratios below the
@@ -244,6 +240,16 @@ def test_check_text_alignment_agrees_with_coverage(  # type: ignore[misc]
     else:
         with pytest.raises(ValueError, match="position-aligned"):
             check_text_alignment(built, meta, info)
+
+
+@settings(max_examples=300, deadline=None)
+@given(_layout_and_built())
+def test_generated_layout_against_built_image(
+    data: tuple[bytes, LayoutMetadata, BinaryInfo],
+) -> None:
+    """Coverage and alignment of the same drawn layout."""
+    _check_map_coverage_counts_are_well_formed(data)
+    _check_check_text_alignment_agrees_with_coverage(data)
 
 
 # ---------------------------------------------------------------------------

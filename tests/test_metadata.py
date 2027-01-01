@@ -6,8 +6,10 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from python_server import run_python
 from source_util import write_source, write_store_fixture
 
 from rebrew.metadata.document import parse_metadata_key as _parse_key
@@ -1427,22 +1429,21 @@ class TestStatusCasePolicy:
 # ---------------------------------------------------------------------------
 
 
-def _write_statuses_child(metadata_dir: str, worker_id: int, count: int) -> None:
-    """Child-process worker: promote *count* unique VAs for *worker_id*.
+#: Promotes *count* addresses of its own for worker *worker*.
+_WRITE_STATUSES = """\
+import sys
+from pathlib import Path
+from rebrew.metadata.functions import update_statuses_batch
 
-    Module-level so multiprocessing can import it under the spawn context.
-    """
-    from rebrew.metadata.functions import update_statuses_batch
-
-    updates = [
-        {
-            "module": "T",
-            "va": 0x1000 + worker_id * count + i,
-            "new_status": "EXACT",
-        }
+worker, count = int(sys.argv[2]), int(sys.argv[3])
+update_statuses_batch(
+    Path(sys.argv[1]),
+    [
+        {"module": "T", "va": 0x1000 + worker * count + i, "new_status": "EXACT"}
         for i in range(count)
-    ]
-    update_statuses_batch(Path(metadata_dir), updates)
+    ],
+)
+"""
 
 
 class TestCrossProcessMetadataLock:
@@ -1454,23 +1455,18 @@ class TestCrossProcessMetadataLock:
     """
 
     def test_concurrent_processes_do_not_lose_updates(self, tmp_path: Path) -> None:
-        import multiprocessing as mp
+        from concurrent.futures import ThreadPoolExecutor
 
-        ctx = mp.get_context("spawn")
-        procs = [
-            ctx.Process(target=_write_statuses_child, args=(str(tmp_path), w, 20)) for w in range(4)
-        ]
-        for p in procs:
-            p.start()
-        for p in procs:
-            p.join(timeout=90)
-            if p.is_alive():
-                # A wedged worker must not outlive the test writing to
-                # tmp_path (and hang interpreter exit); kill it, then fail.
-                p.terminate()
-                p.join(timeout=10)
-            assert not p.is_alive(), "worker did not finish within 90s"
-            assert p.exitcode == 0, f"worker exited {p.exitcode}"
+        def child(worker: int) -> None:
+            run_python(
+                ["-c", _WRITE_STATUSES, str(tmp_path), str(worker), "20"],
+                preload=["rebrew.metadata.functions"],
+                timeout=90,
+                check=True,
+            )
+
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(child, range(4)))
 
         md = load_metadata(tmp_path)
         for w in range(4):
@@ -1927,3 +1923,58 @@ class TestProvenanceValidation:
         assert validate_provenance_table("verification", {**evidence, "hunks": 0})
         with pytest.raises(ValueError, match="hunks must be a non-negative int"):
             validate_provenance_table("verification", {**evidence, "hunks": bad})
+
+
+class TestAnsweredMissingSize:
+    """Issue #146: ``MISSING_SIZE`` does not outlive the missing size."""
+
+    def _store(self, tmp_path: Path, **fields: Any) -> None:
+        row = {"status": "MISSING_SIZE", "kind": "LIBRARY", "name": "chdir", **fields}
+        save_metadata(tmp_path, {("T", 0x1000): row})
+
+    @pytest.mark.parametrize("writer", ["field", "fields", "batch"])
+    def test_a_size_write_removes_the_status(self, tmp_path: Path, writer: str) -> None:
+        from rebrew.metadata.functions import set_fields, set_fields_batch, update_field
+
+        self._store(tmp_path)
+        if writer == "field":
+            update_field(tmp_path, 0x1000, "size", 6, "T")
+        elif writer == "fields":
+            set_fields(tmp_path, 0x1000, {"size": 6}, "T")
+        else:
+            set_fields_batch(tmp_path, [{"module": "T", "va": 0x1000, "fields": {"size": 6}}])
+        entry = load_metadata(tmp_path)["T", 0x1000]
+        assert entry["size"] == 6
+        assert "status" not in entry
+
+    def test_other_writes_and_statuses_stay(self, tmp_path: Path) -> None:
+        from rebrew.metadata.functions import update_field
+
+        self._store(tmp_path)
+        update_field(tmp_path, 0x1000, "note", "x", "T")
+        assert load_metadata(tmp_path)["T", 0x1000]["status"] == "MISSING_SIZE"
+        self._store(tmp_path, status="STUB")
+        update_field(tmp_path, 0x1000, "size", 6, "T")
+        assert load_metadata(tmp_path)["T", 0x1000]["status"] == "STUB"
+
+    def test_stale_rows_of_one_module_are_cleared_once(self, tmp_path: Path) -> None:
+        from rebrew.metadata.functions import clear_answered_missing_sizes
+
+        row = {"status": "MISSING_SIZE", "size": 6}
+        save_metadata(
+            tmp_path,
+            {
+                ("T", 0x1000): dict(row),
+                ("T", 0x2000): {"status": "MISSING_SIZE"},
+                ("OTHER", 0x3000): dict(row),
+            },
+        )
+        assert clear_answered_missing_sizes(tmp_path, "T", dry_run=True) == 1
+        assert load_metadata(tmp_path)["T", 0x1000]["status"] == "MISSING_SIZE"
+        assert clear_answered_missing_sizes(tmp_path, "T") == 1
+        rows = load_metadata(tmp_path)
+        assert "status" not in rows["T", 0x1000]
+        assert rows["T", 0x1000]["updated_by"] == "fix-sizes"
+        assert rows["T", 0x2000]["status"] == "MISSING_SIZE"
+        assert rows["OTHER", 0x3000]["status"] == "MISSING_SIZE"
+        assert clear_answered_missing_sizes(tmp_path, "T") == 0

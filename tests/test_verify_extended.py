@@ -3052,7 +3052,13 @@ class TestFixSizes:
 
         from rebrew.compiler import compile as compiler
         from rebrew.compiler.toolchain import RunResult
-        from rebrew.metadata.functions import get_entry, set_fields_batch
+        from rebrew.metadata.functions import (
+            get_entry,
+            load_metadata,
+            save_metadata,
+            set_fields_batch,
+            update_source_status,
+        )
         from rebrew.verify import cli as verify
 
         cfg = _cfg(tmp_path, compiler_profile="msvc-6.0", compile_timeout=3)
@@ -3089,6 +3095,17 @@ class TestFixSizes:
         assert "Dry run: no STATUS would change\n" in text
         assert "No SIZE to fix: each recorded size is the one read from the binary.\n" in text
         assert "No orphaned metadata blocks.\n" in text
+
+        update_source_status(cfg.metadata_dir, "MISSING_SIZE", "SERVER", 0x403000)
+        # A store written before size writes removed the status.
+        rows = load_metadata(cfg.metadata_dir)
+        rows["SERVER", 0x403000]["size"] = 6
+        save_metadata(cfg.metadata_dir, rows)
+        assert "Would remove the status MISSING_SIZE of 1 row" in run("--dry-run", "--fix-sizes")
+        assert "status" in get_entry(cfg.metadata_dir, 0x403000, "SERVER")
+        assert "Removed the status MISSING_SIZE of 1 row" in run("--fix-sizes")
+        assert "status" not in get_entry(cfg.metadata_dir, 0x403000, "SERVER")
+        assert "Deleted 1 orphaned metadata block\n" in run("--prune-orphans")
 
         orphan = {"module": "SERVER", "va": 0x402000, "fields": {"size": 4}}
         set_fields_batch(cfg.metadata_dir, [orphan])

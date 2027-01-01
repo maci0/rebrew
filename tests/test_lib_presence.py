@@ -32,6 +32,14 @@ def _object(tmp_path: Path, body: bytes) -> Path:
     return obj
 
 
+def _split_body(slots: tuple[int, ...], size: int = 62) -> tuple[bytes, list[tuple[int, int, str]]]:
+    """Distinct nonzero bytes with a zeroed DIR32 field at each of *slots*."""
+    body = bytearray(range(0x21, 0x21 + size))
+    for slot in slots:
+        body[slot : slot + 4] = b"\0" * 4
+    return bytes(body), [(slot, 6, f"_d{slot}") for slot in slots]
+
+
 def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, object_path: Path, *args: str) -> Result:
     from rebrew.library.presence import app
 
@@ -98,6 +106,35 @@ class TestPresence:
         result = _run(project, monkeypatch, obj, "--json")
         assert result.exit_code == 0, result.output
         assert cli_payload(result)["counts"]["unknown"] == 1
+
+    @pytest.mark.parametrize("section", [b".text", b"_TEXT"])
+    def test_relocations_without_a_wide_window_still_find_the_body(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: bytes
+    ) -> None:
+        """Issue #145: 62 bytes whose two DIR32 slots leave no 24-byte window."""
+        body, relocs = _split_body((19, 38))
+        target = bytearray(body)
+        target[19:23] = b"\x8e\x0d\x49\x00"
+        target[38:42] = b"\x18\xe7\x51\x00"
+        project = _project(tmp_path, b"\x90" * 16 + bytes(target) + b"\x00" * 2 + b"\x90" * 16)
+        obj = tmp_path / "member.obj"
+        blob = make_coff_obj(body, func_symbol="_alpha", relocs=relocs)
+        obj.write_bytes(blob.replace(b".text\0\0\0", section.ljust(8, b"\0"), 1))
+        payload = cli_payload(_run(project, monkeypatch, obj, "--json"))
+        row = payload["symbols"][0]
+        assert (row["verdict"], row["va"]) == ("present", "0x401010")
+        assert row["object_text_size"] == 64
+
+    def test_body_without_any_anchor_is_unknown(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A body that was never searched for is no evidence of absence."""
+        body, relocs = _split_body(tuple(range(6, 100, 10)), size=100)
+        project = _project(tmp_path, b"\xcc" * 256)
+        obj = tmp_path / "member.obj"
+        obj.write_bytes(make_coff_obj(body, func_symbol="_alpha", relocs=relocs))
+        payload = cli_payload(_run(project, monkeypatch, obj, "--json"))
+        assert payload["counts"] == {"present": 0, "absent": 0, "unknown": 1}
 
 
 def test_lowered_thresholds_locate_a_short_body() -> None:

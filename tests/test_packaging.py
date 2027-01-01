@@ -22,6 +22,7 @@ lazy from collections.abc import Iterator
 
 import pytest
 from cli_json import cli_payload
+from python_server import run_python
 from session_cache import build_once, session_lock
 
 from tools import release_check
@@ -361,16 +362,43 @@ def _build_dist_locked(out: Path, kind: str, uv_cache_dir: str) -> str:
     return archive.name
 
 
+def _build_wheel_beside_a_marker(
+    out: Path, uv_cache_dir: str, tmp_path_factory: pytest.TempPathFactory
+) -> dict[str, Any]:
+    """Build the wheel with a marker file in ``ROOT/build``; list that directory before and after."""
+    build = ROOT / "build"
+    created = not build.exists()
+    build.mkdir(exist_ok=True)
+    marker = build / f"keep-{os.getpid()}"
+    marker.write_text("kept\n", encoding="utf-8")
+    before = sorted(path.name for path in build.iterdir())
+    try:
+        name = _build_dist(out, "wheel", uv_cache_dir, tmp_path_factory)
+        after = sorted(path.name for path in build.iterdir()) if build.is_dir() else []
+        return {"name": name, "marker": marker.name, "before": before, "after": after}
+    finally:
+        marker.unlink(missing_ok=True)
+        if created and build.is_dir() and not any(build.iterdir()):
+            build.rmdir()
+
+
 @pytest.fixture(scope="module")
-def wheel(tmp_path_factory: pytest.TempPathFactory, uv_cache_dir: str) -> Path:
-    """The session's wheel, built once; read it, never write to it."""
-    directory, name = build_once(
+def wheel_build(
+    tmp_path_factory: pytest.TempPathFactory, uv_cache_dir: str
+) -> tuple[Path, dict[str, Any]]:
+    """The session's wheel, built once, and what its build did to ``ROOT/build``."""
+    directory, build = build_once(
         tmp_path_factory,
         "packaging-wheel",
-        lambda out: _build_dist(out, "wheel", uv_cache_dir, tmp_path_factory),
+        lambda out: _build_wheel_beside_a_marker(out, uv_cache_dir, tmp_path_factory),
     )
-    wheel: Path = directory / name
-    return wheel
+    return directory / build["name"], build
+
+
+@pytest.fixture(scope="module")
+def wheel(wheel_build: tuple[Path, dict[str, Any]]) -> Path:
+    """The session's wheel; read it, never write to it."""
+    return wheel_build[0]
 
 
 def _extras() -> dict[str, list[str]]:
@@ -1672,23 +1700,13 @@ class TestCycloneDxSbom:
         ``build_bom`` must raise ValueError for a direct caller.
         """
         import os
-        import subprocess
-        import sys
 
         import pytest
 
-        if sys.executable is None:  # pragma: no cover - never under pytest
-            raise AssertionError("no interpreter to run the SBOM CLI")
         for raw in ("999999999999", "253402300800"):
             env = {**os.environ, "SOURCE_DATE_EPOCH": raw}
-            result = subprocess.run(
-                [sys.executable, "tools/generate_sbom.py", "-o", "/dev/null"],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
+            result = run_python(
+                ["tools/generate_sbom.py", "-o", "/dev/null"], cwd=ROOT, env=env, timeout=60
             )
             assert result.returncode == 1, (raw, result.stdout, result.stderr)
             assert "0..253402300799" in result.stderr, (raw, result.stderr)
@@ -1708,23 +1726,11 @@ class TestCycloneDxSbom:
         value still fails (see above); only unset/empty defaults.
         """
         import os
-        import subprocess
-        import sys
 
-        if sys.executable is None:  # pragma: no cover - never under pytest
-            raise AssertionError("no interpreter to run the SBOM CLI")
         for env_extra in ({}, {"SOURCE_DATE_EPOCH": ""}):
             env = {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}
             env.update(env_extra)
-            result = subprocess.run(
-                [sys.executable, "tools/generate_sbom.py"],
-                cwd=ROOT,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
+            result = run_python(["tools/generate_sbom.py"], cwd=ROOT, env=env, timeout=60)
             assert result.returncode == 0, (env_extra, result.stderr)
             assert '"timestamp": "1970-01-01T00:00:00Z"' in result.stdout
 
@@ -2111,7 +2117,7 @@ class TestUserFacingDocPointers:
     """
 
     #: A full GitHub URL opens anywhere, so only a bare path is a pointer.
-    _POINTER = re.compile(r"(?<!/main/)docs/[A-Za-z0-9_.-]+\.md")
+    _POINTER = re.compile(r"(?<!/main/)docs/[A-Za-z0-9_./-]+\.md")
 
     @staticmethod
     def _user_facing_strings(path: Path) -> Iterator[tuple[int, str]]:
@@ -2279,13 +2285,23 @@ class TestSdistManifest:
         still pass every gate.  Build into tmp_path so this stays
         offline-friendly when the pinned setuptools wheel is already cached.
         """
+        import gzip
+        import io
         import tarfile
 
         out = tmp_path / "dist"
         out.mkdir()
         sdist = out / _build_dist(out, "sdist", uv_cache_dir, tmp_path_factory)
-        with tarfile.open(sdist) as tf:
-            names = tf.getnames()
+        # Unpacked once: a member read out of order restarts the decompression.
+        records = ("uv.lock", "build-constraints.txt", ".python-version", "rust-toolchain.toml")
+        shipped: dict[str, bytes] = {}
+        with tarfile.open(fileobj=io.BytesIO(gzip.decompress(sdist.read_bytes()))) as archive:
+            names = archive.getnames()
+            for member in archive:
+                if member.name.endswith(("/setup.cfg", *(f"/{record}" for record in records))):
+                    raw = archive.extractfile(member)
+                    assert raw is not None
+                    shipped[member.name] = raw.read()
         assert not any("/services/jobs/" in name for name in names)
         egg_files = [n for n in names if ".egg-info/" in n or n.endswith(".egg-info")]
         # Directory entry + SOURCES.txt only, no duplicated metadata files.
@@ -2313,10 +2329,7 @@ class TestSdistManifest:
         setup_cfgs = [n for n in names if n.endswith(("/setup.cfg", "setup.cfg"))]
         if setup_cfgs:
             assert len(setup_cfgs) == 1, setup_cfgs
-            with tarfile.open(sdist) as tf:
-                raw = tf.extractfile(setup_cfgs[0])
-                assert raw is not None
-                stub = raw.read().decode("utf-8")
+            stub = shipped[setup_cfgs[0]].decode("utf-8")
             assert stub == "[egg_info]\ntag_build = \ntag_date = 0\n\n", stub
         assert any(n.endswith("src/rebrew/py.typed") for n in names)
         assert any(n.endswith("src/rebrew/workspace/py.typed") for n in names)
@@ -2329,23 +2342,9 @@ class TestSdistManifest:
         assert any(n.endswith("/SECURITY.md") for n in names)
         # The build-environment record buildinfo hashes must ship in the
         # sdist, byte-identical to the checkout files.
-        import hashlib
-
-        for record in (
-            "uv.lock",
-            "build-constraints.txt",
-            ".python-version",
-            "rust-toolchain.toml",
-        ):
-            member = next(n for n in names if n.endswith("/" + record))
-            with tarfile.open(sdist) as tf:
-                raw = tf.extractfile(member)
-                assert raw is not None
-                shipped = raw.read()
-            assert (
-                hashlib.sha256(shipped).hexdigest()
-                == hashlib.sha256((ROOT / record).read_bytes()).hexdigest()
-            ), record
+        for record in records:
+            member_name = next(n for n in names if n.endswith("/" + record))
+            assert shipped[member_name] == (ROOT / record).read_bytes(), record
         # Normalization gives every file mode 0644 (no executable bits).
         from tools.normalize_sdist import normalize
 
@@ -2355,7 +2354,7 @@ class TestSdistManifest:
         assert exec_files == [], f"normalized sdist has executable files: {exec_files}"
 
     def test_wheel_build_leaves_the_repo_build_directory(
-        self, tmp_path: Path, uv_cache_dir: str, tmp_path_factory: pytest.TempPathFactory
+        self, wheel_build: tuple[Path, dict[str, Any]]
     ) -> None:
         """Building the fixture wheel neither removes nor writes ``ROOT/build``.
 
@@ -2363,20 +2362,9 @@ class TestSdistManifest:
         ``build/coverage`` while this suite runs; removing ``build/`` lost
         them mid-run and crashed the gate.
         """
-        build = ROOT / "build"
-        created = not build.exists()
-        build.mkdir(exist_ok=True)
-        marker = build / f"keep-{os.getpid()}-{tmp_path.name}"
-        marker.write_text("kept\n", encoding="utf-8")
-        before = sorted(build.iterdir())
-        try:
-            _build_dist(tmp_path, "wheel", uv_cache_dir, tmp_path_factory)
-            assert marker.is_file()
-            assert sorted(build.iterdir()) == before
-        finally:
-            marker.unlink(missing_ok=True)
-            if created and not any(build.iterdir()):
-                build.rmdir()
+        build = wheel_build[1]
+        assert build["marker"] in build["after"]
+        assert build["after"] == build["before"]
 
     def test_built_wheel_ships_skill_tree_and_typing_marker(self, wheel: Path) -> None:
         """Wheel must carry every on-disk skill asset plus Typing :: Typed."""

@@ -38,9 +38,9 @@ _entries = st.lists(_entry, max_size=6)
 _stub = rich_stub_strategy()
 
 
-@settings(max_examples=200, deadline=None)
-@given(_key, _entries)
-def test_encoded_header_decodes_back_to_its_parts(key: int, entries: list[tuple[int, int]]) -> None:  # type: ignore[misc]
+def _check_encoded_header_decodes_back_to_its_parts(
+    key: int, entries: list[tuple[int, int]]
+) -> None:  # type: ignore[misc]
     # A header with no pairs has an empty entry block, which the decoder
     # declines: it only reports a Rich header that carries at least one
     # comp_id/count pair.
@@ -82,12 +82,21 @@ def test_decoder_declines_or_returns_re_encodable_parts(noise: bytes, stub: byte
         assert digest == rich_header_hash_from_parts(key, entries)
 
 
-@settings(max_examples=200, deadline=None)
-@given(_key, _entries)
-def test_encoded_header_layout_is_canonical(key: int, entries: list[tuple[int, int]]) -> None:  # type: ignore[misc]
+def _check_encoded_header_layout_is_canonical(key: int, entries: list[tuple[int, int]]) -> None:  # type: ignore[misc]
     blob = rich_header_bytes_from_parts(key, entries)
     assert blob.startswith(b"DanS")
     assert blob[-8:-4] == _MARKER
     assert struct.unpack_from("<I", blob, len(blob) - 4)[0] == key
     # DanS + 12 padding + 8 per entry + Rich + key.
     assert len(blob) == 4 + _PADDING_BYTES + 8 * len(entries) + 8
+
+
+@settings(max_examples=200, deadline=None)
+@given(_key, _entries)
+def test_encoded_header_is_canonical_and_decodes_back(
+    key: int, entries: list[tuple[int, int]]
+) -> None:
+    """Layout and decode of the same drawn header."""
+    _check_encoded_header_layout_is_canonical(key, entries)
+    # Last: it discards the example when the header has no pairs.
+    _check_encoded_header_decodes_back_to_its_parts(key, entries)

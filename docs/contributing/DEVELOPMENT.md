@@ -1,7 +1,7 @@
 # Rebrew Development Notes
 
-Contributor conventions and layout: [`AGENTS.md`](../AGENTS.md); command
-surface: [`CLI.md`](CLI.md).
+Contributor conventions and layout: [`AGENTS.md`](../../AGENTS.md); command
+surface: [`CLI.md`](../CLI.md).
 
 ## Python and dependency baseline
 
@@ -21,7 +21,7 @@ those owners before changing their transitives. The unrelated PyPI package
 
 ## Test conventions
 
-- Fixtures, shared helpers, naming: [test patterns](../AGENTS.md#test-patterns).
+- Fixtures, shared helpers, naming: [test patterns](../../AGENTS.md#test-patterns).
 - `tests/bin_util.py` has hand-rolled COFF/PE builders (`make_coff_obj`,
   `make_lib_archive`, `make_pe`) for controlled binary fixtures. Import as
   `from bin_util import ...` (pytest puts the test directory on `sys.path`).
@@ -69,7 +69,7 @@ those owners before changing their transitives. The unrelated PyPI package
 
 ## Import patterns
 
-Follow the lazy-import and layering rules in [AGENTS.md](../AGENTS.md).
+Follow the lazy-import and layering rules in [AGENTS.md](../../AGENTS.md).
 
 - A function-local import (`from rebrew.compiler.compile import
   compile_and_compare` inside `verify_entry`) keeps a dependency out of the
@@ -88,7 +88,7 @@ Follow the lazy-import and layering rules in [AGENTS.md](../AGENTS.md).
   `uv run --frozen --managed-python --python 3.15.3 --no-default-groups python tools/public_surface.py --diff <last-release-tag>`
   prints what a consumer's `from rebrew.x import y` loses. A removed or
   reshaped name needs a `**Breaking:**` entry naming it; see "Versioning and
-  releases" in [`CONTRIBUTING.md`](../CONTRIBUTING.md) and
+  releases" in [`CONTRIBUTING.md`](../../CONTRIBUTING.md) and
   `tests/test_public_surface.py`.
 
 ## Registry snapshots
@@ -157,11 +157,11 @@ that module.
 
 Prerequisites (nasm, bun, cc/pkg-config/json-c, sibling `../resembl` at tag
 `v9.0.0`, and the rest) and each gate's behavior without them:
-[CONTRIBUTING.md](../CONTRIBUTING.md#bootstrap-clean-clone). `make doctor`
+[CONTRIBUTING.md](../../CONTRIBUTING.md#bootstrap-clean-clone). `make doctor`
 reports them; `make help` lists contributor targets. Notes found only here:
 
 ```bash
-make setup  # installs pre-push hooks for make test and make idempotency-check
+make setup  # installs pre-push hooks for make test-all and make idempotency-check
 make test-one T=tests/test_annotation_roundtrip.py  # edit-test loop: one file/nodeid (T=, FLAGS="-k ..." to narrow; quotes required)
 make test-failed  # rerun only the failures recorded by the last make test/test-one run
 make lint   # ruff check . + ruff format --check (make format for the formatter, make fix for auto-fixable findings incl. biome-format)
@@ -175,4 +175,4 @@ make all    # lint, types, audit, coverage floor (full test suite under slipcove
 
 The `score_candidate` profile, target precomputation contract
 (`TestPrecomputedTarget`) and rejected vectorization experiment:
-[PERFORMANCE.md](PERFORMANCE.md#ga-scoring-hot-loop-score_candidate).
+[performance notes](../PERFORMANCE.md#ga-scoring-hot-loop-score_candidate).

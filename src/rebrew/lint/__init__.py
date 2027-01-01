@@ -51,6 +51,7 @@ lazy from rebrew.lint.metadata_rules import (
     check_W035_unknown_modules,
     check_W036_stray_metadata_store,
     check_W038_data_row_overlap,
+    check_W039_answered_missing_size,
     store_cache_digest,
 )
 lazy from rebrew.lint.source_rules import (
@@ -83,7 +84,7 @@ lazy from rebrew.utils import (
 
 log = logging.getLogger(__name__)
 
-_FILE_LINT_CACHE_VERSION = 8
+_FILE_LINT_CACHE_VERSION = 10
 _FILE_LINT_CACHE_MIN_FILES = 64
 
 
@@ -1075,7 +1076,7 @@ def run_lint(
                     syn2.display(quiet=False)
                 warning_count += len(syn2.warnings)
 
-    # W031, W033-W038: the same batch-level shape as W029: no .c file owns the
+    # W031, W033-W039: the same batch-level shape as W029: no .c file owns the
     # metadata store or the scaffold, so each finding lands on the artifact it
     # describes and the per-file loop stays untouched.
     if cfg is not None:
@@ -1156,6 +1157,16 @@ def run_lint(
                 cached_batch["w038"] = _serialize_lint_results(w038_results)
                 cache_dirty = True
 
+        w039_results: list[LintResult]
+        cached_w039 = cached_batch.get("w039") if cached_batch is not None else None
+        if isinstance(cached_w039, list):
+            w039_results = _deserialize_lint_results(cached_w039)
+        else:
+            w039_results = check_W039_answered_missing_size(cfg, preloaded_metadata=_get_metadata())
+            if cached_batch is not None:
+                cached_batch["w039"] = _serialize_lint_results(w039_results)
+                cache_dirty = True
+
         for artifact_result in (
             *w031_store_results,
             *w031_prov_results,
@@ -1164,6 +1175,7 @@ def run_lint(
             *w034_results,
             *w035_results,
             *w038_results,
+            *w039_results,
             *_check_W033_agent_scaffold(cfg),
         ):
             all_results.append(artifact_result)

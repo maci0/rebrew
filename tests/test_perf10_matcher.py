@@ -9,6 +9,7 @@ lazy from pathlib import Path
 
 import numpy as np
 import pytest
+from bench_util import reuse_git_provenance
 from perf10_util import compare_baseline
 from rapidfuzz.distance import LCSseq
 
@@ -28,6 +29,7 @@ def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(matcher_bench, "HASH_RANDOMIZATION", False)
     monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
     monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+    reuse_git_provenance(monkeypatch)
 
 
 def test_main_refuses_current_row_with_unrecomputable_median(

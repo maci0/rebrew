@@ -12,6 +12,7 @@ import pytest
 import typer
 from cache_util import cache_text
 from cli_json import cli_payload
+from python_server import run_python, umbrella
 from rich.console import Console
 from source_util import write_source
 
@@ -2082,38 +2083,26 @@ class TestShellCompletionProtocol:
         Exit 1 is the mismatch outcome; typer's completion errors are usage
         errors. A valid instruction still completes with exit 0.
         """
-        import subprocess
-
         launcher = tmp_path / "rebrew"
-        launcher.write_text(
-            f"#!{sys.executable}\nfrom rebrew.app.main import main\nmain()\n",
-            encoding="utf-8",
-        )
-        launcher.chmod(0o755)
+        launcher.write_text("from rebrew.app.main import main\nmain()\n", encoding="utf-8")
         base = dict(__import__("os").environ)
-        bad = subprocess.run(
+        bad = run_python(
             [str(launcher), "-o", "json"],
-            capture_output=True,
-            text=True,
-            timeout=60,
+            preload=umbrella(),
             env={**base, "_REBREW_COMPLETE": "bash_complete"},
-            check=False,
         )
         assert bad.returncode == 2, (bad.stdout, bad.stderr)
         assert "not supported" in bad.stderr
         assert '{"error"' not in bad.stderr
-        good = subprocess.run(
+        good = run_python(
             [str(launcher)],
-            capture_output=True,
-            text=True,
-            timeout=60,
+            preload=umbrella(),
             env={
                 **base,
                 "_REBREW_COMPLETE": "complete_bash",
                 "COMP_WORDS": "rebrew st",
                 "COMP_CWORD": "1",
             },
-            check=False,
         )
         assert good.returncode == 0, good.stderr
         assert "status" in good.stdout.splitlines()
@@ -2137,42 +2126,26 @@ class TestShellCompletionProtocol:
         terminal during completion. The shell must see no candidates and
         no stderr, never exit 2 (or 1, the mismatch outcome).
         """
-        import subprocess
-
         launcher = tmp_path / "rebrew"
-        launcher.write_text(
-            f"#!{sys.executable}\nfrom rebrew.app.main import main\nmain()\n",
-            encoding="utf-8",
-        )
-        launcher.chmod(0o755)
+        launcher.write_text("from rebrew.app.main import main\nmain()\n", encoding="utf-8")
         env = {**dict(__import__("os").environ), "_REBREW_COMPLETE": "complete_bash", **extra_env}
-        result = subprocess.run(
-            [str(launcher)], capture_output=True, text=True, timeout=60, env=env, check=False
-        )
+        result = run_python([str(launcher)], preload=umbrella(), env=env)
         assert result.returncode == 0, (result.stdout, result.stderr)
         assert result.stderr == "", result.stderr
         assert result.stdout == "", result.stdout
 
     def test_bash_completion_instruction_returns_matches(self, tmp_path: Path) -> None:
-        import subprocess
-
         # Click derives the completion env var from argv[0]'s basename,
         # so the launcher must literally be named ``rebrew``.
         launcher = tmp_path / "rebrew"
-        launcher.write_text(
-            f"#!{sys.executable}\nfrom rebrew.app.main import main\nmain()\n",
-            encoding="utf-8",
-        )
-        launcher.chmod(0o755)
+        launcher.write_text("from rebrew.app.main import main\nmain()\n", encoding="utf-8")
         env = {
             **dict(__import__("os").environ),
             "_REBREW_COMPLETE": "complete_bash",
             "COMP_WORDS": "rebrew st",
             "COMP_CWORD": "1",
         }
-        result = subprocess.run(
-            [str(launcher)], capture_output=True, text=True, timeout=60, env=env, check=False
-        )
+        result = run_python([str(launcher)], preload=umbrella(), env=env)
         assert result.returncode == 0, result.stderr
         assert "status" in result.stdout.splitlines()
 
@@ -2183,63 +2156,42 @@ class TestShellCompletionProtocol:
         ``--version`` as a possibility; the hint must say the flag goes
         after the subcommand (or ``-o json`` before it).
         """
-        import subprocess
-
         launcher = tmp_path / "rebrew"
-        launcher.write_text(
-            f"#!{sys.executable}\nfrom rebrew.app.main import main\nmain()\n",
-            encoding="utf-8",
-        )
-        launcher.chmod(0o755)
-        result = subprocess.run(
+        launcher.write_text("from rebrew.app.main import main\nmain()\n", encoding="utf-8")
+        result = run_python(
             [str(launcher), "--json", "status"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
+            preload=umbrella(),
         )
         assert result.returncode == 2, (result.stdout, result.stderr)
         payload = json.loads(result.stderr.strip().splitlines()[-1])
         assert payload["error"]["kind"] == "usage"
         assert "Put --json after the subcommand" in payload["error"]["hint"]
-        text = subprocess.run(
+        text = run_python(
             [str(launcher), "-o", "text", "--json", "status"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
+            preload=umbrella(),
         )
         assert text.returncode == 2, (text.stdout, text.stderr)
         assert "Put --json after the subcommand" in text.stderr
         assert '{"error"' not in text.stderr
         # A nested group parses ``--json`` the same way: the hint names
         # placement there too, while a leaf without the flag gets none.
-        nested = subprocess.run(
+        nested = run_python(
             [str(launcher), "binary", "--json", "imports", "list"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
+            preload=umbrella(),
         )
         assert nested.returncode == 2, (nested.stdout, nested.stderr)
         nested_payload = json.loads(nested.stderr.strip().splitlines()[-1])
         assert "Put --json after the subcommand" in nested_payload["error"]["hint"]
-        leaf = subprocess.run(
+        leaf = run_python(
             [str(launcher), "schema", "--json"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
+            preload=umbrella(),
         )
         assert leaf.returncode == 2, (leaf.stdout, leaf.stderr)
         leaf_payload = json.loads(leaf.stderr.strip().splitlines()[-1])
         assert leaf_payload["error"]["hint"] == ""
-        misplaced = subprocess.run(
+        misplaced = run_python(
             [str(launcher), "-o", "json", "binary", "--output", "text", "imports", "list"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
+            preload=umbrella(),
         )
         assert misplaced.returncode == 2, (misplaced.stdout, misplaced.stderr)
         misplaced_payload = json.loads(misplaced.stderr.strip().splitlines()[-1])

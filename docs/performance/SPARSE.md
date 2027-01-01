@@ -1,6 +1,6 @@
 # Sparse byte coverage and inventory retirement
 
-[Measurements and profiles](PERFORMANCE_SPARSE.json) compare `d0d3cc07f`
+[Measurements and profiles](SPARSE.json) compare `d0d3cc07f`
 with the changes through `9815f33f3`. Operations with 100 billion
 logical bytes, compared bytes and possible input pairs have different costs.
 
@@ -95,7 +95,7 @@ base=$(mktemp -d)
 git archive d0d3cc07f src | tar -xC "$base"
 taskset -c 3 .venv/bin/python tools/bench_scaling.py --base "$base" \
   --revision d0d3cc07f --cases data bss hot retire overlap >build/sparse.json
-.venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_SPARSE.json build/performance-sparse.html
+.venv/bin/python tools/plot_scaling.py docs/performance/SPARSE.json build/performance-sparse.html
 ```
 
 To repeat the large-pair checks on the candidate, run the following

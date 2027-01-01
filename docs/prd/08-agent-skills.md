@@ -7,7 +7,7 @@
 **Feature:** Agent-Facing Workflow Skills
 **Value:** Opinionated, task-scoped playbooks let an LLM agent drive Rebrew end-to-end without re-deriving tool usage each turn.
 
-Skill descriptions include example phrases. Select a skill by the current task and load only the references it needs. See [documentation style](../STYLE.md#maintain-the-generated-surfaces).
+Skill descriptions include example phrases. Select a skill by the current task and load only the references it needs. See [documentation style](../contributing/STYLE.md#maintain-the-generated-surfaces).
 
 ## Problem It Solves
 

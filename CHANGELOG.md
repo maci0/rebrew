@@ -1,8 +1,30 @@
 ## [Unreleased]
 
-- **Fix:** Size verification compile batches against the full worker pool demand to avoid redundant compiler launches.
+- **Fix:** `verify --jobs` sets the number of workers that compile batches, not only those that compare functions.
+- **Performance:** `verify` splits compile batches only as far as needed to fill the workers, so projects with many flag groups start the compiler less often.
 
-- **Fix:** `verify --jobs` controls batch precompilation as well as function verification.
+## [6.196.0] - 2027-01-01
+
+- **Fix:** Delphi `pascal_syntax` skips compiler directives (`{$...}`, `(*$...*)`) between a routine heading's semicolon and its body opener (`var`/`const`/`begin`/`procedure`) while keeping directives before an anchor as barriers, indexes top-level single-variable `var`/`threadvar` declarations for `DATA` anchors, and indexes `program Name;` headers for `.dpr` entry-point anchors.
+- **Fix:** `rebrew lint` skips C/C++ syntax checks (W020, W021, W022, W023, W024, W025, W037, E023 and C function-definition scans) on Pascal sources (`.pas`, `.pp`, `.dpr`, `.dpk`, `.lpr`) and targets configured with `address_comments.style = "delphi"`. Previously `tree-sitter-c` parsed Pascal assignments like `:= 0` as C file-scope zero initializers (W022) and misread routine headings for W030.
+- **Fix:** `library presence` reports `unknown`, not `absent`, for a body it cannot search for, and searches with a shorter anchor when relocations leave no 24-byte window. `object_text_size` counts code sections of any name, such as `_TEXT` in objects converted from Borland OMF ([#145](https://github.com/maci0/rebrew/issues/145)).
+- **Fix:** Recording a SIZE removes the status `MISSING_SIZE`. `verify --fix-sizes` removes it from rows that already have a size, including library import stubs, and `lint` reports them as W039 ([#146](https://github.com/maci0/rebrew/issues/146)).
+- **Changed:** CMake compiles of one toolchain run concurrently on the Docker, Podman, Edera and sbx backends. Each `rebrew build driver` run gets a private copy of the toolchain's Wine prefix from a pool in `<prefix>/.jobs`, where they waited for one shared prefix before. LINK, LIB, RC and compiles with `/Zi`, `/ZI`, `/Gm`, `/Gi`, BCC32 `-H` or a response file still run one at a time. Windows hosts keep the shared prefix.
+- **Fix:** Wine prefix initialization of the CMake driver waits for the registry to be written and keeps Wine's own stamp. A failed or cancelled initialization no longer leaves a stamp that marks the prefix as ready.
+- **Added:** A build launcher can run compiles for the unshare backend. It sets `REBREW_ACTION_SOCKET`, and `rebrew build driver cl` and the compiles of `verify` and `test` offer it each action with its exact image, argv, guest paths, input digests and outputs. A declined, failed or incomplete action runs natively ([compile actions](docs/COMPILE_ACTIONS.md)).
+- **Added:** `rebrew toolchain execute-action` runs one such action on a worker: a JSON request with inline inputs on stdin, a JSON response on stdout. It uses an already prepared image in the unshare sandbox and accepts the compiles of `verify` and `test` and those of the CMake driver, whose requests name the project's guest path in `project_root` ([worker command](docs/COMPILE_ACTIONS.md#worker-command)).
+- **Docs:** Contributor guides moved to `docs/contributing/`, the roadmap and campaign findings to `docs/research/`, and performance studies and data to `docs/performance/`. The threat model's dated review passes are in `docs/THREAT_MODEL_REVIEWS.md`. Reference pages directly in `docs/` keep their paths.
+- **Fix:** the warm session server stops at once when the command it wraps cannot start. Its accept loop took the shutdown for a passing error and retried, with a warning each time, until a five-second join gave up.
+- **Fix:** a PE loaded under two format hints keeps a cached layout for each. The two replaced each other, so every command on a PE without a `.text` section imported LIEF and parsed the image again.
+- **Performance:** finding the metadata directory of a SQLite project reads the database's file state instead of opening it each time, and a source file with deeply nested `#if` blocks is laid out in linear time.
+- **Fix:** the archive-inspector fuzz check accepts each import name type. It demanded an undecorated name and failed whenever a mutated member used another type.
+- **Changed:** on Linux a full pytest run collects the suite once and forks its workers from that process (`--fork-workers N`, `tests/fork_workers.py`). Each xdist worker collected all 22,600 tests itself; `-n` still selects xdist, and other platforms keep it.
+- **Changed:** `make test` leaves out the tests with the highest CPU cost, listed in `tests/costly_tests.txt`. `make test-all` runs the full suite, as do the pre-push hook, `make pr-check` and CI. `tools/costly_tests.py` rewrites the list from a `pytest --record-cost` run.
+- **Changed:** tests that run Python children fork them from one preloaded process per session and hash seed (`tests/python_server.py`), and the source-tree gates share one parse of `src/rebrew` (`tests/package_scan.py`).
+- **Fix:** function renames recover definitions and calls obscured by preprocessor branches that split blocks or reopen declarations.
+- **Fix:** function renames preserve casts in self-wrapping object-like and function-like macros.
+- **Fix:** function renames recover file-scope definitions that a preceding parse error hides after conditional branch projection.
+- **Fix:** function renames preserve temporary header aliases across matching preprocessor guards.
 
 ## [6.195.0] - 2026-12-29
 

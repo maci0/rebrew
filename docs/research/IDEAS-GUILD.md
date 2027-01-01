@@ -2,7 +2,7 @@
 
 Guild `server.dll` byte-matching proposals, shipped fixes, and evidence, with
 dated dispositions. Evidence paths are in the sibling `guild-rebrew` checkout,
-not this repository. See the [CLI reference](CLI.md).
+not this repository. See the [CLI reference](../CLI.md).
 
 - [October 24 follow-up audit](#october-24-follow-up-audit): confirmed fixes
   and open library-provider work as of that pass.
@@ -570,7 +570,7 @@ failures without another authority or storage system.
 - **Data verdict write acknowledgment (shipped).**
   Current behavior: `verify --data` reports comparisons but suppresses stored
   verdict/evidence writes unless `--raw-link` or configured `raw_link`
-  acknowledges the image. See [CLI.md](CLI.md#rebrew-verify). Original
+  acknowledges the image. See [CLI.md](../CLI.md#rebrew-verify). Original
   observation:
   Pain: running `rebrew verify --data --built build/split_poc.dll` (the raw
   link) to escape the "tautological" warning flipped 30 symbols' `status` from
@@ -1892,8 +1892,8 @@ Shipped: `rebrew binary repair-extents --add-missing` previews or applies
 reviewed entries at missing starts. The inventory writer requires complete
 file-backed executable spans and checks overlap with existing extents. Admission
 records native inventory evidence only; source ownership and byte verdicts stay
-separate. See the [CLI option](../src/rebrew/binary/inventory_repair.py) and the
-[inventory writer](../src/rebrew/catalog/inventory.py).
+separate. See the [CLI option](../../src/rebrew/binary/inventory_repair.py) and the
+[inventory writer](../../src/rebrew/catalog/inventory.py).
 
 The original guild-rebrew preview, `rebrew binary repair-extents 0x504e20=88
 --reason reviewed-split --target Europa1400Gold.exe --dry-run --json`, returned
@@ -5002,7 +5002,7 @@ Shipped in 6.93.2: `rebrew test` and `rebrew verify` accept
 
 **Shipped in 6.78.0.** Multi-function `rebrew test` batches STATUS writes
 per source and publishes verify-cache updates for accepted rows. See the
-[release note](../CHANGELOG.md#6780---2026-11-25).
+[release note](../../CHANGELOG.md#6780---2026-11-25).
 
 The 2026-11-12 Guild compiler-flag audit found `test.py` rewrote a roughly
 21 MB function store per promoted verdict; the `references/minizip/unzip.c`
@@ -5295,3 +5295,32 @@ Problem: `layout apply` moves the reviewed assembly evidence of functions that h
 Proposed capability: move the record with the helper. When several files bring the same helper, keep one record with the evidence of all.
 
 Evidence/replay: `rebrew layout apply --all-units` in guild-rebrew at 039b224fea, then `rebrew lint --all-targets`: 103 records of removed files, for example `copy0` and `fill0` of `PrepareFloorWater.c`, now in `d3_floor.c`.
+
+
+## 2026-12-28 — Rename owners after conditional branch projection
+
+At Rebrew `64f690ec`, renaming `sv_UpdateSceneHover` updates three C identifiers and skips all four address rows. An earlier function in `hud.c` splits expressions across directives. The projected tree places the later file-scope definition inside that function.
+
+Reparsing the top-level blocks that a projected syntax error spans recovers bounded function definitions at their original coordinates.
+
+Run `rebrew source rename GOLDTL.0x0052fde0 sv_HandleCursorAnis --shared-definition --dry-run --json` in guild-rebrew at `ad8d453205`. The preview should include GOLD `0x0052a6b0`, GOLDDE `0x0052a680`, GOLDDETL `0x00518760`, and GOLDTL `0x0052fde0`, with no notes.
+
+## 2026-12-29 — Rename a temporary header alias across matching guards
+
+In guild-rebrew at `dde4e852b1`, run `rebrew source rename GOLDTL.0x005dfb40 opt_OpenFileSelector --shared-definition --comments --dry-run --json`. Rebrew `cb0dde307e` renames the shared declaration, both definitions, and the `#undef` at `windows/options.c:42` while skipping the `#define` at line 3. Both directives use `#if defined(REBREW_GOLD)`, with the shared declaration included between them. The temporary alias keeps the incompatible header signature out of the Gold DirectDraw definition.
+
+The preview must rename the macro name at both directives and preserve its replacement identifier. A preceding branch with a different guard does not establish the alias.
+
+### Scoped renames crossed a same-file conditional definition (2026-12-29)
+
+Guild `aemter.c` defines `amt_CanUpgradeBuildingTier2` twice. The client
+definition has four active bindings. The conditional server definition has no
+active binding. At Guild `7c09181531`, replay with
+`rebrew source rename GOLDTL.0x004eb260 amt_PossblUseEhrenamtLevel2 --shared-definition --comments --dry-run --json`.
+Rebrew `e3d693b7f` selected the correct rows but included the server definition
+at line 4617. The corrected plan selects seven client occurrences and preserves
+that server definition.
+
+The regression in `tests/test_rename_targets.py` checks target projections for
+bound and unbound alternate bodies, guarded callers, ambiguous declarations,
+digest-guarded apply, retry, and all-module scope.

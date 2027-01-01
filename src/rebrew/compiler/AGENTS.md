@@ -49,4 +49,10 @@ Externals (the only allowed imports from other Rebrew packages): `cache_scope`, 
   and dies with its channel. A run whose server does not answer falls back to a
   fresh sandbox, never Docker.
   Helper and profile content enter object and verification cache keys.
+- **Offers never replace the native run's errors.** `action.offer_compile` hands an eligible unshare compile
+  to the launcher named by `REBREW_ACTION_SOCKET` and uses only a complete exit-0 result; anything else returns
+  `None` and runs natively. Admit a flag only if it cannot read or write an undeclared file. `docs/COMPILE_ACTIONS.md`
+  is the wire contract: change both together and raise the version on an incompatible change.
+- `action_worker.execute` runs one such action on a worker. It declines a request this host's Rebrew would not have
+  produced and never fetches an image; new request fields need a bound and a policy check.
 - **Source pins are recompile-toolchains'.** `toolchains.json` is that repository's release manifest, vendored byte for byte and pinned by `TOOLCHAINS_MANIFEST_SHA256`; never edit it or duplicate a pin here. Re-pin in recompile-toolchains, then re-vendor the release (docs/TOOLCHAIN.md). Nothing here edits files in the recompile-toolchains checkout except the host trees `rebrew toolchain vendor` assembles.

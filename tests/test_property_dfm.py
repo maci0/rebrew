@@ -192,9 +192,7 @@ def test_raw_bytes_decode_or_raise_dfmerror(data: bytes) -> None:  # type: ignor
         ), (forms, errors)
 
 
-@settings(max_examples=_MAX_EXAMPLES, deadline=None)
-@given(_form_stream())
-def test_form_stream_decode_or_raise_dfmerror(data: bytes) -> None:  # type: ignore[misc]
+def _check_form_stream_decode_or_raise_dfmerror(data: bytes) -> None:  # type: ignore[misc]
     try:
         root, end = parse_form(data)
     except DfmError:
@@ -205,10 +203,7 @@ def test_form_stream_decode_or_raise_dfmerror(data: bytes) -> None:  # type: ign
     assert encode(root) == data[4:end]
 
 
-@settings(max_examples=_MAX_EXAMPLES, deadline=None)
-@given(_form_stream())
-@example(data=b"TPF0" + encode(Component("TForm", "Main", props=[("Width", Int16(100))])))
-def test_roundtrip_never_crashes(data: bytes) -> None:  # type: ignore[misc]
+def _check_roundtrip_never_crashes(data: bytes) -> None:  # type: ignore[misc]
     """Non-vacuity: ``count >= 0`` passes for a roundtrip scanning nothing;
     the ``@example`` valid form must roundtrip exactly one form."""
     try:
@@ -220,6 +215,15 @@ def test_roundtrip_never_crashes(data: bytes) -> None:  # type: ignore[misc]
     if data.startswith(b"TPF0"):
         # A stream roundtrip accepts must have found the form at offset 0.
         assert count == 1 and failures == [], (count, failures)
+
+
+@settings(max_examples=_MAX_EXAMPLES, deadline=None)
+@given(_form_stream())
+@example(data=b"TPF0" + encode(Component("TForm", "Main", props=[("Width", Int16(100))])))
+def test_generated_form_streams(data: bytes) -> None:
+    """Decode and round trip of the same drawn stream."""
+    _check_form_stream_decode_or_raise_dfmerror(data)
+    _check_roundtrip_never_crashes(data)
 
 
 @settings(max_examples=_MAX_EXAMPLES, deadline=None)

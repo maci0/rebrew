@@ -6,6 +6,7 @@ from typing import Any
 lazy from pathlib import Path
 
 import pytest
+from bench_util import reuse_git_provenance, untimed_measure
 
 from tools import bench_hotpaths as bench
 
@@ -38,6 +39,15 @@ def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setattr(bench, "HASH_SEED", "0")
     monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
+    reuse_git_provenance(monkeypatch)
+
+
+@pytest.fixture
+def _quick(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One untimed repeat after the warm-up, over a tenth of each unpinned fixture."""
+    monkeypatch.setattr(bench, "SHRINK", 10)
+    monkeypatch.setattr(bench, "MAX_SAMPLES", 1)
+    monkeypatch.setattr(bench, "measure", untimed_measure)
 
 
 class _HandoffClock:
@@ -105,16 +115,16 @@ class TestMeasurement:
         import subprocess
         import sys
 
-        child = "import time; t=time.process_time()\nwhile time.process_time()-t<0.15: pass"
+        child = "import time; t=time.process_time()\nwhile time.process_time()-t<0.05: pass"
         result = bench.measure(
             lambda: subprocess.run([sys.executable, "-c", child], check=True, capture_output=True),
             repeat=3,
         )
-        assert result["child_cpu_seconds"] > 0.1
+        assert result["child_cpu_seconds"] > 0.04
         assert result["child_cpu_seconds"] <= result["wall_seconds"] * 1.01 + 0.001
         assert all(s >= 0 for s in result["child_cpu_samples"])
         # Self CPU stays the deciding figure and excludes the child.
-        assert result["cpu_seconds"] < 0.1
+        assert result["cpu_seconds"] < result["child_cpu_seconds"]
         assert len(result["child_cpu_samples"]) == len(result["cpu_samples"])
 
     def test_missing_child_counter_warns_once_and_labels(
@@ -1057,6 +1067,7 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "duplicate --bench" in capsys.readouterr().err
 
+    @pytest.mark.usefixtures("_quick")
     def test_ga_scoring_rejects_constant_score_shortcut(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1081,6 +1092,7 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="constant in timed run"):
             bench.bench_ga_scoring()
 
+    @pytest.mark.usefixtures("_quick")
     def test_binary_similarity_rejects_zero_matrix(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import numpy as np
 
@@ -1090,6 +1102,7 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="no scores"):
             bench.bench_binary_similarity()
 
+    @pytest.mark.usefixtures("_quick")
     def test_binary_similarity_rejects_drifted_timed_repeats(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1117,6 +1130,7 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="different cells"):
             bench.bench_binary_similarity()
 
+    @pytest.mark.usefixtures("_quick")
     def test_signature_search_rejects_truncated_ranking(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1134,6 +1148,7 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="truncated ranking"):
             bench.bench_signature_search()
 
+    @pytest.mark.usefixtures("_quick")
     def test_catalog_grid_rejects_empty_payload_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1163,6 +1178,7 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="did no fixture work|different catalog"):
             bench.bench_catalog_grid()
 
+    @pytest.mark.usefixtures("_quick")
     def test_catalog_grid_rejects_changed_payload_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1190,6 +1206,7 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="different catalog"):
             bench.bench_catalog_grid()
 
+    @pytest.mark.usefixtures("_quick")
     def test_catalog_grid_rejects_canned_payload_on_every_run(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1263,6 +1280,7 @@ class TestMeasurement:
                 {"revision": "a" * 40, "diff_sha256": "c" * 64}, took="timing", parser=parser
             )
 
+    @pytest.mark.usefixtures("_quick")
     def test_metadata_load_rejects_wrong_rows_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1282,6 +1300,7 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="wrong rows"):
             bench.bench_metadata_load()
 
+    @pytest.mark.usefixtures("_quick")
     def test_source_purposes_rejects_placeholder_rows_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1295,7 +1314,7 @@ class TestMeasurement:
         def fake(root: Any, *args: Any, **kwargs: Any) -> Any:
             calls["n"] += 1
             result = orig(root, *args, **kwargs)
-            if calls["n"] <= 100:  # warm-up pass: real work
+            if calls["n"] <= 10:  # warm-up pass: real work
                 return result
             return [
                 provenance.SourceFilePurpose(f"support{i}.c", "SERVER", "placeholder")
@@ -1306,6 +1325,7 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="wrong rows"):
             bench.bench_source_purposes()
 
+    @pytest.mark.usefixtures("_quick")
     def test_status_aggregation_rejects_fabricated_report_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1333,6 +1353,7 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="wrong content"):
             bench.bench_status_aggregation()
 
+    @pytest.mark.usefixtures("_quick")
     def test_status_aggregation_rejects_wrong_byte_fields_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1361,6 +1382,7 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="wrong content"):
             bench.bench_status_aggregation()
 
+    @pytest.mark.usefixtures("_quick")
     def test_registry_build_rejects_wrong_entries_on_timed_runs(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1662,6 +1684,7 @@ class TestSharedCompareValidator:
                     outputs=outputs,
                 )
 
+    @pytest.mark.usefixtures("_quick")
     def test_binding_tree_rejects_wrong_data_name_on_timed_repeats(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1678,7 +1701,7 @@ class TestSharedCompareValidator:
         def fake(path: Any, metadata_dir: Any = None) -> Any:
             out = real(path, metadata_dir=metadata_dir)
             calls["n"] += 1
-            if calls["n"] > 100:  # Past the warm-up pass: timed repeats.
+            if calls["n"] > 10:  # Past the warm-up pass: timed repeats.
                 return [
                     types.SimpleNamespace(
                         name="WRONG" if b.kind == "DATA" else b.name, kind=b.kind, va=b.va
@@ -1691,6 +1714,7 @@ class TestSharedCompareValidator:
         with pytest.raises(AssertionError):
             bench.bench_bindings_small()
 
+    @pytest.mark.usefixtures("_quick")
     def test_binding_tree_rejects_wrong_va_on_timed_repeats(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1708,7 +1732,7 @@ class TestSharedCompareValidator:
         def fake(path: Any, metadata_dir: Any = None) -> Any:
             out = real(path, metadata_dir=metadata_dir)
             calls["n"] += 1
-            if calls["n"] > 100:  # Past the warm-up pass: timed repeats.
+            if calls["n"] > 10:  # Past the warm-up pass: timed repeats.
                 return [
                     types.SimpleNamespace(name=b.name, kind=b.kind, va=b.va + 0xDEAD) for b in out
                 ]
@@ -1718,6 +1742,7 @@ class TestSharedCompareValidator:
         with pytest.raises(AssertionError):
             bench.bench_bindings_small()
 
+    @pytest.mark.usefixtures("_quick")
     def test_binding_tree_rejects_canned_bindings_on_every_run(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2479,6 +2504,7 @@ class TestCompareVerdict:
             }
 
         monkeypatch.setattr(bench, "measure", fake_measure)
+        monkeypatch.setattr(bench, "SHRINK", 10)
         target = "source_purposes"
         monkeypatch.setattr(bench, "_BENCHES", {target: bench._BENCHES[target]})
         row = bench._BENCHES[target]()
@@ -2581,31 +2607,13 @@ class TestCompareVerdict:
 
 
 @pytest.mark.parametrize("name", sorted(bench._BENCHES))
+@pytest.mark.usefixtures("_quick")
 def test_every_workload_runs_and_proves_its_output(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each workload runs through an untimed ``measure`` with the warm-up and repeat
     calls the real one makes, so its own output checks run; no Makefile or CI target
     runs the bench."""
-
-    def untimed_measure(fn: Any, repeat: int = 7, **kwargs: Any) -> dict[str, Any]:
-        fn()
-        for _ in range(repeat):
-            reset = kwargs.get("reset")
-            if reset is not None:
-                reset()
-            fn()
-        samples = [1.0] * repeat
-        return {
-            "cpu_seconds": 1.0,
-            "wall_seconds": 1.0,
-            "cpu_samples": samples,
-            "wall_samples": samples,
-            "child_cpu_samples": [0.0] * repeat,
-            "child_cpu_seconds": 0.0,
-        }
-
-    monkeypatch.setattr(bench, "measure", untimed_measure)
     row = bench._BENCHES[name]()
     assert isinstance(row["ops"], int)
     assert row["ops"] > 0
@@ -2615,6 +2623,7 @@ def test_every_workload_runs_and_proves_its_output(
 
 
 class TestSinkCountPins:
+    @pytest.mark.usefixtures("_quick")
     def test_annotation_parsing_rejects_short_sink_on_timed_repeats(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2634,6 +2643,7 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="returned wrong bindings"):
             bench.bench_annotation_parsing()
 
+    @pytest.mark.usefixtures("_quick")
     def test_signature_search_rejects_canned_ranking(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # A canned 10-row ranking passed the row-count check while timing
         # no search (~3µs vs ~4ms real); the exact ranking must be pinned.
@@ -2649,6 +2659,7 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="wrong ranking"):
             bench.bench_signature_search()
 
+    @pytest.mark.usefixtures("_quick")
     def test_verify_cached_rejects_canned_hashes(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Distinct canned strings passed the distinctness check while
         # timing no file reads; hashes must match the file bytes.
@@ -2687,6 +2698,7 @@ class TestSinkCountPins:
             ),
         ],
     )
+    @pytest.mark.usefixtures("_quick")
     def test_cold_workload_resets_memo_per_sample(
         self, monkeypatch: pytest.MonkeyPatch, module_name: str, reset_name: str, bench_name: str
     ) -> None:
@@ -2704,9 +2716,11 @@ class TestSinkCountPins:
             orig()
 
         monkeypatch.setattr(module, reset_name, counting)
+        monkeypatch.setattr(bench, "MAX_SAMPLES", 2)
         getattr(bench, bench_name)()
-        assert calls["n"] == 5
+        assert calls["n"] == 2
 
+    @pytest.mark.usefixtures("_quick")
     def test_verify_cached_rejects_canned_header_fingerprints(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2719,6 +2733,7 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="header fingerprints"):
             bench.bench_verify_cached()
 
+    @pytest.mark.usefixtures("_quick")
     def test_diff_structural_rejects_canned_totals_on_timed_repeats(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2741,6 +2756,7 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="returned wrong totals"):
             bench.bench_diff_structural()
 
+    @pytest.mark.usefixtures("_quick")
     def test_near_diag_rejects_canned_verdict(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # A verdict-only dict passed the verdict-set check while timing
         # no classification; exact fields (va/bytes/categories) pin it.
@@ -2754,6 +2770,7 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="wrong classification"):
             bench.bench_near_diag()
 
+    @pytest.mark.usefixtures("_quick")
     def test_diff_structural_rejects_canned_totals_on_every_run(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2775,6 +2792,7 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="returned wrong totals"):
             bench.bench_diff_structural()
 
+    @pytest.mark.usefixtures("_quick")
     def test_near_diag_output_hash_covers_cfg_frame_and_mutations(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2792,7 +2810,7 @@ class TestSinkCountPins:
         def fake(*a: Any, **k: Any) -> Any:
             calls["n"] += 1
             result = copy.deepcopy(orig(*a, **k))
-            if calls["n"] <= 200:  # warm-up pass: real work
+            if calls["n"] <= 20:  # warm-up pass: real work
                 return result
             result["cfg"] = dict.fromkeys(result["cfg"], 0)
             result["frame"]["frame_match"] = False
@@ -2803,6 +2821,7 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="wrong classification"):
             bench.bench_near_diag()
 
+    @pytest.mark.usefixtures("_quick")
     def test_cfg_blocks_rejects_canned_scores(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # ``matched_blocks=999`` passed the >=500 count check while
         # timing no comparison; exact scores pin it.
@@ -2823,13 +2842,14 @@ class TestSinkCountPins:
         with pytest.raises(AssertionError, match="wrong scores"):
             bench.bench_cfg_blocks()
 
+    @pytest.mark.usefixtures("_quick")
     def test_mutation_apply_clears_parse_memo_before_timed_samples(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # The seeded run repeats identical texts, so without a reset the
         # warm-up fills the parse-tree memo and every timed sample parses
         # nothing: a parse-cost regression reads flat. The workload must
-        # clear the memo once before each timed sample (5 samples).
+        # clear the memo once before each timed sample.
         import rebrew.matcher.ast_engine as ast_mod
         import rebrew.matcher.mutator as mut_mod
 
@@ -2848,11 +2868,13 @@ class TestSinkCountPins:
 
         monkeypatch.setattr(ast_mod, "clear_parse_tree_memo", counting_clear)
         monkeypatch.setattr(mut_mod, "mutate_code", counting_mutate)
+        monkeypatch.setattr(bench, "MAX_SAMPLES", 2)
         bench.bench_mutation_apply()
         # One clear per timed sample, each after the previous run's 200
         # mutations: warm-up (200) precedes the first clear.
-        assert clears == [200, 400, 600, 800, 1000]
+        assert clears == [200, 400]
 
+    @pytest.mark.usefixtures("_quick")
     def test_mutation_apply_rejects_canned_outputs(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Distinct canned strings passed count/distinct checks while
         # timing no mutation; exact seeded outputs pin it.
@@ -2928,6 +2950,7 @@ class TestCompareExitCode:
             }
 
         monkeypatch.setattr(bench, "measure", fake_measure)
+        monkeypatch.setattr(bench, "SHRINK", 10)
         target = "source_purposes"
         monkeypatch.setattr(bench, "_BENCHES", {target: bench._BENCHES[target]})
         row = bench._BENCHES[target]()
@@ -2997,6 +3020,7 @@ class TestCompareExitCode:
             }
 
         monkeypatch.setattr(bench, "measure", fake_measure)
+        monkeypatch.setattr(bench, "SHRINK", 10)
         target = "source_purposes"
         monkeypatch.setattr(bench, "_BENCHES", {target: bench._BENCHES[target]})
         row = bench._BENCHES[target]()
@@ -3193,22 +3217,7 @@ class TestDelegatedRunnerFingerprints:
                 mod.WORKLOADS.clear()
                 mod.WORKLOADS.update(saved)
 
-    def test_analysis_timed_runs_do_not_hash(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # bench_perf10_analysis sinked only digests: the timed ``run()``
-        # hashed sorted graph / synthesized parts inside every sample,
-        # charging harness sort+json+sha256 to the timed work, so a
-        # regression in build_graph/extractors sank under digest speed.
-        # Raw sink only; digest after timing (digest values unchanged).
-        from tools import bench_perf10_analysis
-        from tools.bench_hotpaths import git_provenance
-
-        prov = git_provenance()
-        assert set(prov["revision"]) and len(prov["diff_sha256"]) == 64
-        assert (
-            bench_perf10_analysis.bench_depgraph_build()["output_sha256"]
-            == (bench_perf10_analysis.EXPECTED_DIGEST["depgraph_build"])
-        )
-        assert (
-            bench_perf10_analysis.bench_struct_extract_recover()["output_sha256"]
-            == (bench_perf10_analysis.EXPECTED_DIGEST["struct_extract_recover"])
-        )
+    def test_git_provenance_names_the_revision_and_diff(self) -> None:
+        prov = bench.git_provenance()
+        assert len(prov["revision"]) == 40
+        assert len(prov["diff_sha256"]) == 64

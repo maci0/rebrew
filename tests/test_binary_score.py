@@ -170,6 +170,7 @@ def test_count_window_forced_vector_and_fallback_match_scalar(
     import rebrew.utils as utils
 
     rng = random.Random(47)
+    monkeypatch.setattr(bs, "_COMPARE_CHUNK_BYTES", 4096)
 
     def _scalar(reference: bytes, built: bytes, start: int, end: int) -> tuple[int, int, int]:
         stop = min(end, len(reference), len(built))

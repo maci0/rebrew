@@ -1,6 +1,7 @@
 """Tests for rebrew.buildsys.objdiff: COFF target-object synthesis + objdiff config."""
 
 import json
+import mmap
 import struct
 from pathlib import Path
 from types import SimpleNamespace
@@ -119,7 +120,8 @@ class TestWriteCoffObject:
     def test_elf32_body_past_offset_limit_raises(self, tmp_path: Path) -> None:
         """A body just under the u32 cap still pushes ELF32 symtab/shoff
         fields past u32; refuse with ValueError, not a bare struct error."""
-        blob = b"\x90" * (0xFFFFFFFF - 8)
+        # Mapped, not allocated: the refusal reads the length only.
+        blob: Any = mmap.mmap(-1, 0xFFFFFFFF - 8)
         path = tmp_path / "big.o"
         with pytest.raises(ValueError, match="ELF32 offset limit"):
             objdiff_project.write_elf_object(path, [("_f", 0, blob)], pointer_size=4)

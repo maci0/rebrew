@@ -799,7 +799,7 @@ jobs:
             exit 1
           fi
       - name: Run tests under the coverage floor
-        # Same suite as `make test`, plus the COV_FLOOR fail-under gate
+        # Same suite as `make test-all`, plus the COV_FLOOR fail-under gate
         # (AGENTS.md: coverage ratchets). COVERAGE_TIMINGS_DIR comes from
         # the report step's GITHUB_ENV (validated junit records only);
         # unset/empty balances by byte size and this run's upload seeds
@@ -1558,7 +1558,7 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-  # Contract smoke: CLI surfaces for the high-value gates documented in docs/CI.md.
+  # Contract smoke: CLI surfaces for the high-value gates documented in docs/contributing/CI.md.
   # These do not require a target binary: only that the options exist and help text
   # matches the public contract. Full verify/round-trip runs live in workspace CI.
   cli-contract:

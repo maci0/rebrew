@@ -16,7 +16,7 @@ lazy from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
-from hash_seeds import outputs_under_hash_seeds
+from hash_seeds import HASH_SEEDS, outputs_for_project
 from source_util import SourceFixture, write_source
 from tree_snapshot import snapshot as _snapshot
 from typer_command_cache import cached_command, fresh_runner
@@ -567,6 +567,87 @@ class TestFunctionIdentity:
         assert anchors["server.dll"].read_text() == "/INCLUDE:_cm_ExCreateCitizen\n"
         for target in ("tl.exe", "gold.exe"):
             assert anchors[target].read_text() == "/INCLUDE:_d3_AllocObjAnim\n"
+
+    @pytest.mark.parametrize("bound_server", [False, True])
+    def test_shared_definition_keeps_same_file_counterpart(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound_server: bool
+    ) -> None:
+        from rebrew.metadata.functions import record_function_identity
+
+        root = _project(tmp_path)
+        write_source(
+            root / "rebrew-project.toml",
+            _PROJECT.replace('module = "SERVER"', 'module = "SERVER"\ndefines = ["REBREW_SERVER"]'),
+            encoding="utf-8",
+        )
+        mixed = root / "src/game/mixed.c"
+        text = (
+            "#ifdef REBREW_SERVER\n"
+            "int office(void) { return 1; }\n"
+            "int server_call(void) { return office(); }\n"
+            "#else\n"
+            "/* ADDRESS: GOLDTL 0x00403000 */\n"
+            "int office(void) { return 2; }\n"
+            "int client_call(void) { return office(); }\n"
+            "#endif\n"
+        )
+        write_source(mixed, text, encoding="utf-8")
+        for module, va in [("GOLDTL", 0x403000), ("GOLD", 0x503000)] + (
+            [("SERVER", 0x10005000)] if bound_server else []
+        ):
+            record_function_identity(
+                root,
+                module=module,
+                va=va,
+                file="src/game/mixed.c",
+                name="office",
+                symbol="_office",
+                kind="FUNCTION",
+            )
+        header = root / "src/office.h"
+        write_source(header, "int office(void);\n", encoding="utf-8")
+        args = ("GOLDTL.0x00403000", "archived", "--shared-definition", "--json")
+        anchor = "/* ADDRESS: GOLDTL 0x00403000 */\n"
+        wrong_anchor = text.replace(anchor, "").replace(
+            "int office(void)", anchor + "int office(void)", 1
+        )
+        write_source(mixed, wrong_anchor, encoding="utf-8")
+        refused = _run(root, monkeypatch, *args, "--dry-run")
+        assert refused.exit_code != 0
+        assert "address anchors disagree with target definitions" in refused.output
+        write_source(mixed, text, encoding="utf-8")
+        refused = _run(root, monkeypatch, *args, "--dry-run")
+        assert refused.exit_code != 0
+        assert "ambiguous reference to conditional function definitions" in refused.output
+        header_text = "#ifndef REBREW_SERVER\nint office(void);\n#endif\n"
+        write_source(header, header_text, encoding="utf-8")
+
+        preview = _run(root, monkeypatch, *args, "--dry-run")
+        assert preview.exit_code == 0, preview.output
+        plan = cli_payload(preview)
+        assert {r["module"] for r in plan["rows"]} == {"GOLDTL", "GOLD"}
+        assert {f["file"]: [edit["line"] for edit in f["edits"]] for f in plan["files"]} == {
+            "src/game/mixed.c": [6, 7],
+            "src/office.h": [2],
+        }
+        assert mixed.read_text() == text
+        wholesale = _run(
+            root, monkeypatch, "office", "archived", "--all-modules", "--dry-run", "--json"
+        )
+        assert wholesale.exit_code == 0, wholesale.output
+        assert {
+            f["file"]: [edit["line"] for edit in f["edits"]]
+            for f in cli_payload(wholesale)["files"]
+        } == {"src/game/mixed.c": [2, 3, 6, 7], "src/office.h": [2]}
+
+        applied = _run(root, monkeypatch, *args, "--expected-digest", plan["input_digest"])
+        assert applied.exit_code == 0, applied.output
+        before, sep, client = text.partition("#else")
+        assert mixed.read_text() == before + sep + client.replace("office", "archived")
+        assert header.read_text() == header_text.replace("office", "archived")
+        retry = _run(root, monkeypatch, *args, "--dry-run")
+        assert retry.exit_code == 0, retry.output
+        assert cli_payload(retry)["rows"] == []
 
     @pytest.mark.parametrize("extra", ["--all-modules", "--data", "--type", "--field"])
     def test_shared_definition_rejects_other_scopes(
@@ -1613,23 +1694,21 @@ class TestReviewedReferenceOwnership:
 
 def test_plan_input_hashes_come_in_one_order_in_every_process(tmp_path: Path) -> None:
     """A rename plan's input_hashes listed the context inputs in a set's order, which differs per process."""
+    import json
+
     script = (
         "import os, sys\n"
         "from pathlib import Path\n"
-        "from cli_json import cli_payload\n"
-        "from click.testing import CliRunner\n"
-        "from test_rename_targets import _project, _umbrella\n"
-        "base = Path(sys.stdin.read()) / os.environ['PYTHONHASHSEED']\n"
-        "base = base / 'case'\n"
-        "base.mkdir(parents=True)\n"
-        "root = _project(base)\n"
-        "os.chdir(root)\n"
-        "args = ['source', 'rename', 'GOLDTL.0x00401100', 'gm_RenamedClientOnly',\n"
-        "        '--shared-definition', '--json', '--dry-run']\n"
-        "payload = cli_payload(CliRunner().invoke(_umbrella(), args))\n"
-        "print([Path(p).resolve().relative_to(root.resolve()).as_posix()\n"
-        "       for p in payload['input_hashes']])\n"
+        "from rebrew.source.rename import main_entry\n"
+        "os.chdir(Path(sys.stdin.read()) / os.environ['PYTHONHASHSEED'])\n"
+        "sys.argv[1:] = ['GOLDTL.0x00401100', 'gm_RenamedClientOnly',\n"
+        "                '--shared-definition', '--json', '--dry-run']\n"
+        "main_entry()\n"
     )
-    outputs = outputs_under_hash_seeds(script, str(tmp_path))
-    assert "rebrew-functions.toml" in outputs[0]
-    assert set(outputs) == {outputs[0]}
+    outputs = outputs_for_project(script, _project(tmp_path))
+    orders = [
+        [path.partition(f"/proj-seeds/{seed}/")[2] for path in json.loads(output)["input_hashes"]]
+        for seed, output in zip(HASH_SEEDS, outputs, strict=True)
+    ]
+    assert "rebrew-functions.toml" in orders[0]
+    assert all(order == orders[0] for order in orders)

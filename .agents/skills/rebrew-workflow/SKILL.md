@@ -216,7 +216,7 @@ Splitting/merging and call graphs: `references/file-organization.md`.
 
 `rebrew doctor` checks setup. `rebrew verify --compare` uses a compatible
 baseline in `.rebrew/`. `rebrew lint --json` reports forbidden inline metadata
-(E024) and store issues (including W031, W037 and W038);
+(E024) and store issues (including W031 and W037 to W039);
 `rebrew lint --fix` removes redundant flags and backfills missing data sections.
 Progress commands: `references/verify-and-progress.md`. Start the blocking
 `rebrew coverage serve` dashboard only when requested.

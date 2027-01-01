@@ -28,6 +28,7 @@ class _Frame:
     start: int
     depth: int
     branch_start: int
+    floor: int
     branches: list[tuple[int, int]] = field(default_factory=list)
     ends: list[int] = field(default_factory=list)
     directives: list[tuple[int, int]] = field(default_factory=list)
@@ -50,7 +51,7 @@ class ConditionalFragment:
 
 
 def conditional_fragments(raw: bytes) -> tuple[list[ConditionalFragment], list[tuple[int, int]]]:
-    """Find equal, nonzero brace effects using lexical exclusions."""
+    """Find equivalent branches that change or cross their starting brace depth."""
     if b"#" not in raw or _COND_DIRECTIVE.search(raw) is None:
         return [], []
     lexical, directives = _lexical_view(raw, "conditional")
@@ -66,8 +67,11 @@ def conditional_fragments(raw: bytes) -> tuple[list[ConditionalFragment], list[t
             depth += 1
         elif kind == b"}":
             depth -= 1
+            if stack:
+                frame = stack[-1]
+                frame.floor = min(frame.floor, depth)
         elif kind in {b"if", b"ifdef", b"ifndef"}:
-            stack.append(_Frame(start, depth, end, directives=[(start, end)]))
+            stack.append(_Frame(start, depth, end, depth, directives=[(start, end)]))
         elif kind in {b"elif", b"else", b"endif"} and stack:
             frame = stack[-1] if kind != b"endif" else stack.pop()
             frame.branches.append((frame.branch_start, start))
@@ -81,12 +85,15 @@ def conditional_fragments(raw: bytes) -> tuple[list[ConditionalFragment], list[t
                 regions.append((frame.start, end))
                 endings = frame.ends if frame.has_else else [*frame.ends, frame.depth]
                 consistent = frame.consistent and len(set(endings)) == 1
-                if consistent and endings[0] != frame.depth:
+                if consistent and (endings[0] != frame.depth or frame.floor < frame.depth):
+                    if not frame.has_else:
+                        frame.branches.append((start, start))
                     fragments.append(
                         ConditionalFragment(frame.start, end, frame.branches, frame.directives)
                     )
                 if stack:
                     stack[-1].consistent &= consistent
+                    stack[-1].floor = min(stack[-1].floor, frame.floor)
                 depth = frame.ends[0]
     return sorted(fragments, key=lambda group: group.start), sorted(regions)
 

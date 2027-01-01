@@ -4,14 +4,14 @@ Package gates check Rebrew contributions; workspace gates verify downstream proj
 
 ## Package CI (this repo)
 
-[CI](../.github/workflows/ci.yml) runs lint, tests, platform checks, hook
+[CI](../../.github/workflows/ci.yml) runs lint, tests, platform checks, hook
 parity, package checks, and CLI contract checks on Ubuntu 24.04; platform
 checks also run on macOS and Windows. Python jobs use the `.python-version`
 patch. Release-contract tests need the test job's full Git history and tags.
 
 ### Dependencies and host tools
 
-The [uv setup action](../.github/actions/uv-env/action.yml) pins uv, Python,
+The [uv setup action](../../.github/actions/uv-env/action.yml) pins uv, Python,
 and the sibling Resembl checkout (`v9.0.0` at a checked commit); advance the
 pin in the action, Makefile, and lock together. The sibling clone checks the
 commit before replacing an existing checkout and retries transient failures.
@@ -24,12 +24,12 @@ Both workflows can be dispatched manually after an outage.
 | Package | `make smoke-wheel` uses `uv sync --frozen --no-dev --no-default-groups --no-install-project` in `.venv-pkg`, then installs the wheel with `--no-deps`. This job skips the sibling clone. |
 
 Workflow `uv sync` and `make setup` run through
-[`tools/ci_uv_sync.sh`](../tools/ci_uv_sync.sh), which retries a failed sync
+[`tools/ci_uv_sync.sh`](../../tools/ci_uv_sync.sh), which retries a failed sync
 twice (after 5 s, then 10 s): uv occasionally reads a release-URL wheel as the
 storage's XHTML error page and fails without retrying. Lock hashes reject wrong
 bytes on every attempt.
 
-[`tools/ci_apt_install.sh`](../tools/ci_apt_install.sh) skips present tools and
+[`tools/ci_apt_install.sh`](../../tools/ci_apt_install.sh) skips present tools and
 retries apt failures. Lint and test install `build-essential` for the
 python-flirt sdist build; lint's single C-gate install adds `clang-format`,
 `clang-tidy`, `pkg-config`, and `libjson-c-dev`. The test job adds
@@ -46,7 +46,7 @@ and the HTML lint without Biome. CI sets `REBREW_REQUIRE_BIOME=1` so a missing
 binary fails the coverage job. The tests also catch selected browser repairs
 such as implicitly closed paragraphs. Biome does not check full HTML
 conformance or every CSS property value. See the
-[contributor bootstrap](../CONTRIBUTING.md#bootstrap-clean-clone).
+[contributor bootstrap](../../CONTRIBUTING.md#bootstrap-clean-clone).
 The pre-commit job installs `shellcheck`, `yamllint`, and Biome, and skips
 the Ruff, ty, and clang-config hooks (and the shipped-C compile modes), which
 the lint job runs directly. It does not install `clang-format` or
@@ -62,7 +62,7 @@ the lint job runs directly. It does not install `clang-format` or
   The sweep rebuilds directories it owns; pass a fresh `--fixture-dir` when
   the existing one lacks its ownership marker.
 - Lint runs `make audit` against the lock (dependency-check scope:
-  [security policy](../SECURITY.md)).
+  [security policy](../../SECURITY.md)).
 - Lint also runs `make clang-format-check`, `make clang-tidy-check`,
   `make c-unoptimized-check` (-O0 compile of every shipped C source to a temp object),
   `make c-optimized-check` (shipped `-O2` compile of every shipped C source,
@@ -92,14 +92,14 @@ the lint job runs directly. It does not install `clang-format` or
   archive member names and payload hashes, skipping directory entries.
 - `make sbom` runs after the last build, since `make build` clears stale
   SBOMs. The generator validates the CycloneDX 1.5 inventory, component
-  licenses, and dependency scope ([dependency records](../CONTRIBUTING.md#adding-a-dependency)).
+  licenses, and dependency scope ([dependency records](../../CONTRIBUTING.md#adding-a-dependency)).
   CI checks the SBOM is nonempty and uploads it with the wheel, sdist, and
   buildinfo as `rebrew-dist-<sha>` for 14 days. Wheel, sdist, and SBOM get
-  provenance attestations ([release steps](../CONTRIBUTING.md#cut-a-release)).
+  provenance attestations ([release steps](../../CONTRIBUTING.md#cut-a-release)).
 
 ### Nightly toolchain drift
 
-[Toolchain sync](../.github/workflows/toolchain-sync.yml) uses the same
+[Toolchain sync](../../.github/workflows/toolchain-sync.yml) uses the same
 locked install and Resembl pin. It prints a JSON report and fails on drift,
 failed checks, unpinned sources, or an empty inventory; drift goes to manual
 review. It installs `jq` through the apt helper and scopes the GitHub token to

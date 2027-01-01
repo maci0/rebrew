@@ -162,6 +162,7 @@ lazy from rebrew.compare.coff_reloc import (
 #: ``toolchain`` throughout, so the module is bound under a name that cannot
 #: be shadowed by it.
 lazy from rebrew.compiler import toolchain as toolchain_registry
+lazy from rebrew.compiler.action import action_socket
 lazy from rebrew.compiler.cache import (
     CacheBackend,
     compile_cache_key,
@@ -2940,6 +2941,8 @@ def compile_to_obj(
                 execution_options["capture_image"] = True
             if spec.image is None and getattr(cfg, "root", None) is not None:
                 execution_options["project_root"] = cfg.root
+            if backend == "unshare" and action_socket():
+                execution_options["compile_args"] = args
             tr = run_toolchain(
                 spec,
                 args,
@@ -3247,6 +3250,8 @@ def compile_batch_objs(
         execution_options["capture_image"] = True
     if project_root is not None:
         execution_options["project_root"] = project_root
+    if execution_backend == "unshare" and style == "msvc" and action_socket():
+        execution_options["compile_args"] = [*all_flags, "/c", *argv_srcs]
     try:
         tr = run_toolchain(
             spec,

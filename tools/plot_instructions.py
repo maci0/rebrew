@@ -1,6 +1,6 @@
 """Render an instruction-count study as one standalone HTML page.
 
-python tools/plot_instructions.py docs/PERFORMANCE_INSTRUCTIONS.json output.html
+python tools/plot_instructions.py docs/performance/INSTRUCTIONS.json output.html
 
 ``--collect`` builds that record from ``instruction_sweep.py`` and
 ``instruction_scaling.py`` results and ``instruction_profile.py --folded`` stacks.

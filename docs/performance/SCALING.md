@@ -1,6 +1,6 @@
 # Scaling review after Rebrew 6.158.0
 
-See the [Guild action sweep and 100 billion byte benchmarks](PERFORMANCE_ACTIONS.md) for the follow-up study.
+See the [Guild action sweep and 100 billion byte benchmarks](ACTIONS.md) for the follow-up study.
 
 The biggest gains were in recovery paths. Many stale names in one source file
 triggered a full string search per miss. Many calling-convention changes in
@@ -10,7 +10,7 @@ project takes either fallback.
 
 ## Reproduce
 
-[Raw samples and folded CPU profiles](PERFORMANCE_SCALING.json) are for Linux
+[Raw samples and folded CPU profiles](SCALING.json) are for Linux
 on AMD EPYC 7763, five logical CPUs available, four CPU equivalents of quota,
 16 GiB memory and a 32 GB filesystem. The JSON records the kernel, libc and
 Python build. The checkout started at `6e0d92d62` and was fast-forwarded to
@@ -26,7 +26,7 @@ From a configured checkout with `make doctor` and `make setup` complete
 regenerate the offline report from the saved data with one command.
 
 ```sh
-.venv/bin/python tools/plot_scaling.py docs/PERFORMANCE_SCALING.json scaling.html
+.venv/bin/python tools/plot_scaling.py docs/performance/SCALING.json scaling.html
 ```
 
 To repeat the study, run the following at the repository root. The runner
@@ -45,7 +45,7 @@ git archive 470f6e4a9 src | tar -x -C "$base"
 ## Results
 
 The table includes the largest point per workload and every other point
-where [the project comparison rule](../tools/bench_hotpaths.py) made a
+where [the project comparison rule](../../tools/bench_hotpaths.py) made a
 decision. Each time is the median of nine warm calls in milliseconds.
 Parentheses show the full CPU range. Changes are candidate minus baseline,
 percentages use baseline CPU and speedups divide baseline CPU by candidate
@@ -240,7 +240,7 @@ and Darwin RSS units. Only Linux was exercised here.
 
 ## Follow-up on consolidated source and coverage memory
 
-[Follow-up samples and profiles](PERFORMANCE_FOLLOWUP.json) compare the
+[Follow-up samples and profiles](FOLLOWUP.json) compare the
 changes in `1d0d5b812` and `b235ae5f8` against `c6a766aac`, the last verified revision. The commands
 below use the same environment, sample counts, clocks, thresholds and
 output checks as above. Each graph reserves all twelve decades and marks
@@ -328,7 +328,7 @@ benchmark tests passed.
 prior=$(mktemp -d)
 git archive c6a766aac src | tar -x -C "$prior"
 taskset -c 3 .venv/bin/python tools/bench_scaling.py --base "$prior" --revision c6a766aac --cases document snapshot globals calls > followup.json
-for study in PERFORMANCE_SCALING PERFORMANCE_FOLLOWUP; do
+for study in SCALING FOLLOWUP; do
     .venv/bin/python tools/plot_scaling.py "docs/$study.json" "$study.html"
 done
 ```

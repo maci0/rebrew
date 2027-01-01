@@ -65,9 +65,10 @@ def _check_import_row(row: dict[str, object]) -> None:
     # Ordinal and hint are mutually exclusive views of one field.
     assert (row["ordinal"] is None) != (row["hint"] is None)
     if row["import_name"] is not None:
-        assert isinstance(row["import_name"], str)
-        if isinstance(row["symbol"], str):
-            assert row["import_name"] == row["symbol"].lstrip("?@_").split("@", 1)[0]
+        symbol = row["symbol"]
+        # NAME, NOPREFIX (drops one leading character) or UNDECORATE (and cuts at the first @).
+        bare = symbol[1:] if symbol[:1] in ("?", "@", "_") else symbol
+        assert row["import_name"] in (symbol, bare, bare.split("@", 1)[0])
 
 
 def _check_coff_row(row: dict[str, object], body: bytes) -> None:

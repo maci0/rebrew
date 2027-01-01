@@ -12,10 +12,13 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import typer
 
 from rebrew.buildsys import cmake_tc
 from rebrew.buildsys.cmake_tc import (
@@ -30,7 +33,7 @@ from rebrew.buildsys.cmake_tc import (
     generate_toolchain_file,
 )
 from rebrew.compiler.toolchain import TOOLCHAINS
-from rebrew.utils import file_lock
+from rebrew.utils import file_lock, try_file_handle_lock
 from rebrew.workspace import walk_up_to_root
 
 
@@ -264,7 +267,7 @@ class TestFileLock:
 def test_docker_run_builds_command(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, backend: str
 ) -> None:
-    """_docker_run serializes on the prefix lock and builds the docker argv."""
+    """_docker_run initializes the prefix once and runs the tool on a copy of it."""
     proj = tmp_path / "proj"
     (proj / "build").mkdir(parents=True)
     (proj / "rebrew-project.toml").write_text("", encoding="utf-8")
@@ -299,7 +302,11 @@ def test_docker_run_builds_command(
         assert cmd[cmd.index("--entrypoint") + 2 : cmd.index("--entrypoint") + 4] == ["--", image]
     if backend != "docker":
         assert init_cmd[0] == run_cmd[0] == "nerdctl"
-    assert init_cmd[init_cmd.index("--entrypoint") + 1] == "/usr/bin/wine"
+    # The container waits for wineserver, which writes the registry on exit.
+    assert init_cmd[init_cmd.index("--entrypoint") + 1] == "/bin/sh"
+    assert init_cmd[init_cmd.index("-c") + 1] == (
+        '/usr/bin/wine "$@" && exec /usr/bin/wineserver -w'
+    )
     assert init_cmd[-2:] == ["wineboot", "-u"]
     if hasattr(os, "getuid"):
         user = f"{os.getuid()}:{os.getgid()}"
@@ -317,9 +324,10 @@ def test_docker_run_builds_command(
     assert env_pairs["XDG_CACHE_HOME"] == str(prefix / "xdg-cache")
     assert env_pairs["INCLUDE"] == r"Z:\opt\msvc6.0\VC98\Include"
     assert env_pairs["LIB"] == r"Z:\opt\msvc6.0\VC98\Lib"
-    # Both critical sections take their sidecar lock under the prefix.
-    assert (prefix / ".init.lock").exists()
-    assert (prefix / ".run.lock").exists()
+    # Only the copy is mounted, at the path of the prefix it was made from.
+    (mounted,) = [a for a in run_cmd if a.endswith(f":{prefix}")]
+    assert mounted.startswith(f"{prefix}/.jobs/0.run-")
+    assert (prefix / ".jobs" / "0" / ".update-timestamp").exists()
 
 
 def _chdir_project(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
@@ -516,6 +524,244 @@ def test_wineprefix_init_timeout_kills_container(
 
     assert len(calls) == 1
     assert killed == [calls[0][calls[0].index("--name") + 1]]
+
+
+class _Frontend:
+    """A synthetic OCI frontend: wineboot fills the prefix, tools write to it.
+
+    With *parties*, each tool run waits inside the frontend until that many
+    runs are there; the wait is bounded, so serialized runs break the barrier.
+    """
+
+    def __init__(self, prefix: Path, parties: int = 1) -> None:
+        self.prefix = prefix
+        self.barrier = threading.Barrier(parties)
+        self.inits = 0
+        self.runs: list[Path] = []
+        self.killed: list[str] = []
+        self.returncode = 0
+        self.error: BaseException | None = None
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(cmake_tc, "run_process_group", self.run)
+        monkeypatch.setattr(cmake_tc, "kill_container", lambda name, **_: self.killed.append(name))
+
+    def run(self, cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+        if "wineboot" in cmd:
+            self.inits += 1
+            (self.prefix / "drive_c").mkdir()
+            (self.prefix / "dosdevices").mkdir()
+            (self.prefix / "dosdevices" / "c:").symlink_to("../drive_c")
+            (self.prefix / "dangling").symlink_to("/nonexistent/home")
+            (self.prefix / "system.reg").write_text("template", encoding="utf-8")
+            (self.prefix / ".update-timestamp").write_text("1676758571\n", encoding="utf-8")
+            return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        (mount,) = [a for a in cmd if a.endswith(f":{self.prefix}")]
+        lease = Path(mount.removesuffix(f":{self.prefix}"))
+        self.runs.append(lease)
+        name = cmd[-1]
+        (lease / "drive_c" / name).touch()
+        self.barrier.wait(timeout=30)
+        assert (lease / "system.reg").read_text(encoding="utf-8") == "template"
+        assert (lease / ".update-timestamp").read_text(encoding="utf-8") == "1676758571\n"
+        assert (lease / "dosdevices" / "c:").readlink() == Path("../drive_c")
+        assert (lease / "dangling").is_symlink()
+        assert not (lease / ".jobs").exists()
+        self.seen = {p.name for p in (lease / "drive_c").iterdir()}
+        assert name in self.seen
+        if self.error is not None:
+            raise self.error
+        return SimpleNamespace(returncode=self.returncode, stdout=name, stderr="")
+
+
+_CL = TOOLCHAINS["msvc-6.0"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows runs tools one at a time")
+class TestPrefixPool:
+    def test_same_toolchain_compiles_overlap_in_the_frontend(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Two compiles are inside the OCI frontend at once, on separate prefixes."""
+        prefix = _chdir_project(monkeypatch, tmp_path)
+        frontend = _Frontend(prefix, parties=2)
+        frontend.install(monkeypatch)
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(_docker_run, _CL, "cl", ["/nologo", "/c", f"{n}.c"]) for n in "ab"]
+            assert [job.result(timeout=60) for job in jobs] == [0, 0]
+        assert frontend.inits == 1
+        assert len(set(frontend.runs)) == 2
+        # Neither run wrote to the template or to the other's prefix.
+        assert list((prefix / "drive_c").iterdir()) == []
+        slots = [prefix / ".jobs" / n for n in "01"]
+        written = [{p.name for p in (slot / "drive_c").iterdir()} for slot in slots]
+        assert sorted(written, key=sorted) == [{"a.c"}, {"b.c"}]
+
+        # A later compile reuses a finished prefix.
+        frontend.barrier = threading.Barrier(1)
+        assert _docker_run(_CL, "cl", ["/c", "c.c"]) == 0
+        assert len(frontend.seen) == 2
+        assert frontend.inits == 1
+        assert sorted(p.name for p in (prefix / ".jobs").iterdir()) == [
+            "0",
+            "0.lock",
+            "1",
+            "1.lock",
+        ]
+
+    def test_compile_overlaps_another_process(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A slot locked by another process is skipped, not waited for."""
+        prefix = _chdir_project(monkeypatch, tmp_path)
+        frontend = _Frontend(prefix)
+        frontend.install(monkeypatch)
+        (prefix / ".jobs").mkdir(parents=True)
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import fcntl, sys\n"
+                "handle = open(sys.argv[1], 'a')\n"
+                "fcntl.flock(handle, fcntl.LOCK_EX)\n"
+                "print('held', flush=True)\n"
+                "sys.stdin.read()\n",
+                str(prefix / ".jobs" / "0.lock"),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert holder.stdout is not None
+            assert holder.stdout.readline() == "held\n"
+            assert _docker_run(_CL, "cl", ["/c", "a.c"]) == 0
+        finally:
+            holder.communicate(timeout=30)
+        assert frontend.runs[0].name.startswith("1.run-")
+
+    @pytest.mark.parametrize(
+        ("mode", "args"),
+        [("link", ["a.obj"]), ("lib", ["a.obj"]), ("cl", ["/c", "/Zi", "a.c"])],
+    )
+    def test_other_runs_exclude_each_other_but_not_compiles(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str, args: list[str]
+    ) -> None:
+        prefix = _chdir_project(monkeypatch, tmp_path)
+        frontend = _Frontend(prefix)
+        frontend.install(monkeypatch)
+        held: list[bool] = []
+        inner = frontend.run
+
+        def run(cmd: list[str], **kwargs: object) -> SimpleNamespace:
+            if "wineboot" not in cmd:
+                with (
+                    (prefix / ".run.lock").open("a", encoding="utf-8") as handle,
+                    try_file_handle_lock(handle) as free,
+                ):
+                    held.append(not free)
+            return inner(cmd, **kwargs)
+
+        monkeypatch.setattr(cmake_tc, "run_process_group", run)
+        assert _docker_run(_CL, mode, args) == 0
+        assert held == [True]
+        with file_lock(prefix / ".run.lock"):
+            assert _docker_run(_CL, "cl", ["/c", "b.c"]) == 0
+
+    @pytest.mark.parametrize(
+        "error", [subprocess.TimeoutExpired("docker", 3600), KeyboardInterrupt(), SystemExit(143)]
+    )
+    def test_cancelled_run_drops_its_prefix(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: BaseException
+    ) -> None:
+        prefix = _chdir_project(monkeypatch, tmp_path)
+        frontend = _Frontend(prefix)
+        frontend.install(monkeypatch)
+        assert _docker_run(_CL, "cl", ["/c", "a.c"]) == 0
+        frontend.error = error
+        with pytest.raises(type(error)):
+            _docker_run(_CL, "cl", ["/c", "b.c"])
+        assert len(frontend.killed) == 1
+        assert [p.name for p in (prefix / ".jobs").iterdir()] == ["0.lock"]
+        frontend.error = None
+        assert _docker_run(_CL, "cl", ["/c", "c.c"]) == 0
+        assert frontend.seen == {"c.c"}
+        assert frontend.inits == 1
+
+    @pytest.mark.parametrize(("returncode", "kept"), [(2, True), (125, False), (137, False)])
+    def test_only_a_finished_tool_returns_its_prefix(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, returncode: int, kept: bool
+    ) -> None:
+        prefix = _chdir_project(monkeypatch, tmp_path)
+        frontend = _Frontend(prefix)
+        frontend.returncode = returncode
+        frontend.install(monkeypatch)
+        assert _docker_run(_CL, "cl", ["/c", "a.c"]) == returncode
+        assert (prefix / ".jobs" / "0").exists() is kept
+
+    def test_prefix_of_a_killed_driver_is_not_reused(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        prefix = _chdir_project(monkeypatch, tmp_path)
+        frontend = _Frontend(prefix)
+        frontend.install(monkeypatch)
+        orphan = prefix / ".jobs" / "0.run-000000000000"
+        (orphan / "drive_c").mkdir(parents=True)
+        (orphan / "drive_c" / "partial").touch()
+        assert _docker_run(_CL, "cl", ["/c", "a.c"]) == 0
+        assert frontend.seen == {"a.c"}
+        assert not orphan.exists()
+
+    def test_failed_copy_reports_and_leaves_no_prefix(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        prefix = _chdir_project(monkeypatch, tmp_path)
+        frontend = _Frontend(prefix)
+        frontend.install(monkeypatch)
+
+        def copytree(_src: Path, dest: Path, **_kwargs: object) -> None:
+            dest.mkdir()
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(cmake_tc.shutil, "copytree", copytree)
+        with pytest.raises(typer.Exit):
+            _docker_run(_CL, "cl", ["/c", "a.c"])
+        assert "cannot copy the Wine prefix" in capsys.readouterr().err
+        assert frontend.runs == []
+        assert [p.name for p in (prefix / ".jobs").iterdir()] == ["0.lock"]
+
+
+def test_failed_wineboot_leaves_no_stamp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Wine stamps a prefix before filling it; a failed run must not look initialized."""
+    prefix = _chdir_project(monkeypatch, tmp_path)
+
+    def fake_run(_cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+        (prefix / ".update-timestamp").touch()
+        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"boom")
+
+    monkeypatch.setattr(cmake_tc, "run_process_group", fake_run)
+    with pytest.raises(typer.Exit):
+        _ensure_wineprefix(prefix, _CL)
+    assert not (prefix / ".update-timestamp").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "mode", "args", "expected"),
+    [
+        ("msvc-6.0", "cl", ["/c", "/Z7", "/Fdx.dir/", "a.c"], True),
+        ("msvc-6.0", "cl", ["-c", "a.c"], True),
+        ("msvc-6.0", "cl", ["a.c"], False),
+        ("msvc-6.0", "cl", ["/c", "-ZI", "a.c"], False),
+        ("msvc-6.0", "cl", ["/c", "/Gm", "a.c"], False),
+        ("msvc-6.0", "cl", ["/c", "/Gi", "a.c"], False),
+        ("msvc-6.0", "cl", ["/c", "@a.rsp"], False),
+        ("msvc-6.0", "link", ["/c"], False),
+        ("borland-5.0", "cl", ["-c", "a.c"], True),
+        ("borland-5.0", "cl", ["-c", "-H=x.csm", "a.c"], False),
+    ],
+)
+def test_independent_compile(name: str, mode: str, args: list[str], expected: bool) -> None:
+    assert cmake_tc._independent_compile(TOOLCHAINS[name], mode, args) is expected
 
 
 @pytest.mark.parametrize("failure", ["response", "lock", "spawn"])
@@ -738,7 +984,7 @@ def test_generated_toolchain_builds_with_only_umbrella_executable(
     drivers.mkdir()
     driver = drivers / "rebrew"
     driver.write_text(
-        f"#!{sys.executable}\n"
+        f"#!{sys.executable} -IS\n"
         "import json, os, sys\n"
         "from pathlib import Path\n"
         "assert sys.argv[1:3] == ['build', 'driver'] and sys.argv[4] == '--', sys.argv\n"

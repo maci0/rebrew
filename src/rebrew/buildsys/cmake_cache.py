@@ -1,8 +1,8 @@
 """Conservative content-guarded object cache for ordinary CMake CL commands.
 
 This domain retains the driver's real cwd/argv and never shares staged test
-objects. Unsupported flags, preprocessing, unresolved dependencies and mutable
-shared Wine prefixes continue through the original uncached runner.
+objects. Unsupported flags, preprocessing and unresolved dependencies continue
+through the original uncached runner; OCI backends never reach this cache.
 """
 
 from __future__ import annotations

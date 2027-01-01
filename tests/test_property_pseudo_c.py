@@ -73,18 +73,14 @@ def _outside_literals(text: str) -> str:
     return "".join(kept)
 
 
-@settings(max_examples=200, deadline=None)
-@given(source=_STATEMENT)
-def test_sanitize_tokens_converges(source: str) -> None:  # type: ignore[misc]
+def _check_sanitize_tokens_converges(source: str) -> None:  # type: ignore[misc]
     once, changes = sanitize_tokens(source)
     twice, changes_again = sanitize_tokens(once)
     assert twice == once
     assert changes_again == []
 
 
-@settings(max_examples=200, deadline=None)
-@given(source=_STATEMENT)
-def test_sanitize_tokens_preserves_literals(source: str) -> None:  # type: ignore[misc]
+def _check_sanitize_tokens_preserves_literals(source: str) -> None:  # type: ignore[misc]
     once, _ = sanitize_tokens(source)
     for span in protected_spans(source):
         literal = source[span[0] : span[1]]
@@ -111,9 +107,7 @@ def test_sanitize_tokens_preserves_a_literal_bearing_source_verbatim() -> None:
     assert changes == ["pseudo-type 'undefined4' -> 'int'"]
 
 
-@settings(max_examples=200, deadline=None)
-@given(source=_STATEMENT)
-def test_sanitize_tokens_removes_pseudo_types(source: str) -> None:  # type: ignore[misc]
+def _check_sanitize_tokens_removes_pseudo_types(source: str) -> None:  # type: ignore[misc]
     once, changes = sanitize_tokens(source)
     assert not _PSEUDO_WORD_RE.search(_outside_literals(once))
     for change in changes:
@@ -124,3 +118,12 @@ def test_sanitize_tokens_removes_pseudo_types(source: str) -> None:  # type: ign
         if len(parts) == 4 and parts[0] == "pseudo-type ":
             assert parts[1] in _PSEUDO_TYPE_MAP
             assert parts[3] == _PSEUDO_TYPE_MAP[parts[1]]
+
+
+@settings(max_examples=200, deadline=None)
+@given(source=_STATEMENT)
+def test_sanitize_tokens_on_generated_statements(source: str) -> None:
+    """Every ``sanitize_tokens`` property over the same drawn statement."""
+    _check_sanitize_tokens_converges(source)
+    _check_sanitize_tokens_preserves_literals(source)
+    _check_sanitize_tokens_removes_pseudo_types(source)

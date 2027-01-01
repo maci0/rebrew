@@ -65,8 +65,7 @@ def annotation_list(draw: st.DrawFn) -> list[SourceBinding]:
 
 
 class TestCountStatusesInvariants:
-    @given(annotation_list())
-    def test_every_bucketed_va_counted_once(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
+    def _check_every_bucketed_va_counted_once(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
         """Every function VA whose status intersects the five buckets is counted
         exactly once; statuses outside the buckets
         (SIZE_MISMATCH, "") legitimately fall through the breakdown (totals
@@ -87,8 +86,7 @@ class TestCountStatusesInvariants:
         counts = count_statuses(by_va)
         assert sum(counts.values()) == len(bucketed_vas)
 
-    @given(annotation_list())
-    def test_no_phantom_counts(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
+    def _check_no_phantom_counts(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
         """Only the five known buckets are ever returned, each non-negative.
 
         The bucket total never exceeds the number of function VAs: a
@@ -105,8 +103,7 @@ class TestCountStatusesInvariants:
         function_vas = sum(1 for vas in by_va.values() if any(e.is_function for e in vas))
         assert sum(counts.values()) <= function_vas
 
-    @given(annotation_list())
-    def test_global_data_markers_excluded(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
+    def _check_global_data_markers_excluded(self, annos: list[SourceBinding]) -> None:  # type: ignore[misc]
         """VAs whose ONLY markers are GLOBAL/DATA never count as functions."""
         by_va: dict[int, list[SourceBinding]] = {}
         for a in annos:
@@ -121,6 +118,13 @@ class TestCountStatusesInvariants:
         # (A VA with both data and function markers IS counted — as a function.)
         total_counted_vas = sum(counts.values())
         assert total_counted_vas <= len(by_va) - len(data_only)
+
+    @given(annotation_list())
+    def test_generated_annotations_are_counted_per_va(self, annos: list[SourceBinding]) -> None:
+        """Every count invariant over the same drawn annotations."""
+        self._check_every_bucketed_va_counted_once(annos)
+        self._check_no_phantom_counts(annos)
+        self._check_global_data_markers_excluded(annos)
 
     def test_empty(self) -> None:
         assert count_statuses({}) == {

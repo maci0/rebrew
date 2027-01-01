@@ -28,12 +28,12 @@ from functools import cache
 from importlib.metadata import distribution
 from pathlib import Path, PurePosixPath
 from typing import Any
-lazy from collections.abc import Mapping
+lazy from collections.abc import Iterable
 
 import pytest
-from collect_inventory import start_collect_only
+from collect_inventory import inventory
+from package_scan import DYNAMIC_IMPORT_HELPERS, package_scan
 from parse_util import package_py_files, package_py_text, read_test_file
-from session_cache import build_once
 from stmt_walk import iter_statements
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +46,8 @@ _IMPORT_NAME_TO_DISTRIBUTION = {
     "flirt": "python-flirt",
     "tree_sitter": "tree-sitter",
     "tree_sitter_c": "tree-sitter-c",
+    # pytest's implementation, which the suite's plugin patches.
+    "_pytest": "pytest",
     "yaml": "pyyaml",
 }
 
@@ -76,9 +78,7 @@ _OPTIONAL_IMPORTS = {
 # Matched on the callee's last dotted component, so attribute calls
 # (``importlib.util.find_spec("m2c")``, decompiler.py's only m2c path) count.
 # New optional-import helpers join this set.
-_DYNAMIC_IMPORT_HELPERS = frozenset(
-    {"__import__", "_optional_backend", "find_spec", "import_module"}
-)
+_DYNAMIC_IMPORT_HELPERS = DYNAMIC_IMPORT_HELPERS
 
 # Wheel requirements no ``src/rebrew`` module imports, present only to floor a
 # transitive edge. Every entry (including one whose import was dropped) needs
@@ -154,63 +154,61 @@ def _tests_py_files() -> tuple[Path, ...]:
     )
 
 
-def _imported_modules(
-    root: Path = SRC, scanned: Mapping[Path, frozenset[str]] | None = None
-) -> set[str]:
-    """Top-level modules imported, statically or by name, under ``root``.
-
-    A path in *scanned* (a :func:`_shared_imports` map) is read from it. Any
-    other file is parsed once per process, whichever file or directory scan
-    reaches it first. The suite does not rewrite a path it has already scanned.
-    """
-    paths = [root] if root.is_file() else root.rglob("*.py")
-    known = scanned or {}
+@pytest.fixture(scope="module")
+def src_imports(tmp_path_factory: pytest.TempPathFactory) -> frozenset[str]:
+    """Top-level modules imported, statically or by name, under ``src/rebrew``."""
     found: set[str] = set()
-    for path in paths:
-        found |= known[path] if path in known else _file_imports(path)
-    return found
+    for facts in package_scan(tmp_path_factory).files.values():
+        for node in facts.imports:
+            if node.level is None:
+                found.update(name.split(".", 1)[0] for name in node.names)
+            elif node.level == 0 and node.module:
+                found.add(node.module.split(".", 1)[0])
+        for literal in facts.literals:
+            if (
+                literal.callee in _DYNAMIC_IMPORT_HELPERS
+                and literal.slot.isdigit()
+                and not literal.value.startswith(".")
+            ):
+                found.add(literal.value.split(".", 1)[0])
+    return frozenset(found)
 
 
-def _shared_imports(
-    tmp_path_factory: pytest.TempPathFactory, name: str, trees: tuple[Path, ...]
-) -> dict[Path, frozenset[str]]:
-    """:func:`_file_imports` of every file under *trees*, scanned once per session.
+#: ``from x import``; ``import x, y as z`` up to the end of the statement, not
+#: preceded by a word (``from x import y``) unless that word is ``lazy``.
+_FROM_RE = re.compile(r"from[ \t]+(\w+)[\w.]*[ \t]+import\b")
+_IMPORT_RE = re.compile(
+    r"import(?:(?<![\w.] import)|(?<=lazy import))[ \t]+"
+    r"(\w[\w.]*(?:[ \t]+as[ \t]+\w+)?(?:[ \t]*,[ \t]*\w[\w.]*(?:[ \t]+as[ \t]+\w+)?)*)"
+    r"[ \t]*(?:$|[;#])",
+    re.MULTILINE,
+)
+#: A dynamic import's arguments up to its first parenthesis.
+_DYNAMIC_RE = re.compile(rf"(?:{'|'.join(sorted(_DYNAMIC_IMPORT_HELPERS))})\s*\(([^()]*)")
+_NAME_LITERAL_RE = re.compile(r"[\"'](\w[\w.]*)[\"']")
 
-    The first xdist worker to ask parses the files; the others read its
-    result, so a repo scan costs one parse per file per session.
+
+@cache
+def _import_candidates(path: Path) -> frozenset[str]:
+    """Every module :func:`_file_imports` finds in *path*, and some prose or fixture words.
+
+    Reading ``tests/`` and ``tools/`` this way costs a tenth of parsing them,
+    so the gates parse only the files whose candidates they cannot settle.
     """
-
-    def _scan(_directory: Path) -> dict[str, list[str]]:
-        return {
-            path.relative_to(ROOT).as_posix(): sorted(_file_imports(path))
-            for tree in trees
-            for path in tree.rglob("*.py")
-        }
-
-    _, scanned = build_once(tmp_path_factory, f"package-metadata-{name}", _scan)
-    return {ROOT / rel: frozenset(names) for rel, names in scanned.items()}
-
-
-@pytest.fixture(scope="module")
-def src_imports(tmp_path_factory: pytest.TempPathFactory) -> dict[Path, frozenset[str]]:
-    """Each file's imports under ``src/rebrew``."""
-    return _shared_imports(tmp_path_factory, "src-imports", (SRC,))
-
-
-@pytest.fixture(scope="module")
-def dev_imports(tmp_path_factory: pytest.TempPathFactory) -> dict[Path, frozenset[str]]:
-    """Each file's imports under the dev trees (``tests/``, ``tools/``)."""
-    return _shared_imports(
-        tmp_path_factory, "dev-imports", tuple(ROOT / name for name in _DEV_TREES)
-    )
+    text = read_test_file(path).replace("\\\n", " ")
+    found = set(_FROM_RE.findall(text))
+    for names in _IMPORT_RE.findall(text):
+        found.update(re.split(r"[.\s]", name.strip(), maxsplit=1)[0] for name in names.split(","))
+    for arguments in _DYNAMIC_RE.findall(text):
+        found.update(name.split(".", 1)[0] for name in _NAME_LITERAL_RE.findall(arguments))
+    return frozenset(found)
 
 
 @cache
 def _file_imports(path: Path) -> frozenset[str]:
+    """Top-level modules *path* imports, statically or by name."""
     found: set[str] = set()
-    # Package bodies share parse_util's text cache (src scan only); dev-tree
-    # files keep a direct read — tmp_path probes never enter the cache there.
-    text = package_py_text(path) if path.is_relative_to(SRC) else path.read_text(encoding="utf-8")
+    text = read_test_file(path)
     tree = ast.parse(text, filename=str(path))
     # A dynamic-import call spells its helper's name, so a file that names none
     # needs only its statements, which hold every import.
@@ -230,6 +228,29 @@ def _file_imports(path: Path) -> frozenset[str]:
                     continue
                 found.add(arg.value.split(".", 1)[0])
     return frozenset(found)
+
+
+def _dev_files() -> list[Path]:
+    return [path for name in _DEV_TREES for path in package_py_files(ROOT / name)]
+
+
+def _undeclared_dev_imports(paths: Iterable[Path], declared: set[str]) -> set[str]:
+    """Modules *paths* import that no requirement, exception or local module covers."""
+    known = set(sys.stdlib_module_names) | _local_module_names()
+    undeclared: set[str] = set()
+    for path in paths:
+        external = _EXTERNAL_INTERPRETER_IMPORTS.get(path.relative_to(ROOT).as_posix(), {})
+        suspects = {
+            name
+            for name in _import_candidates(path)
+            if name not in known
+            and name not in external
+            and name not in declared
+            and _IMPORT_NAME_TO_DISTRIBUTION.get(name, name) not in declared
+        }
+        if suspects:
+            undeclared |= suspects & _file_imports(path)
+    return undeclared
 
 
 def _callee_name(func: ast.expr) -> str:
@@ -290,15 +311,13 @@ def _unpinned(specs: list[str]) -> list[str]:
 
 
 class TestDeclaredDependencies:
-    def test_every_third_party_import_is_declared(
-        self, src_imports: Mapping[Path, frozenset[str]]
-    ) -> None:
+    def test_every_third_party_import_is_declared(self, src_imports: frozenset[str]) -> None:
         """An import with no Requires-Dist line installs cleanly and fails at
         runtime, so the stdlib set comes from the running interpreter."""
         stdlib = set(sys.stdlib_module_names)
         declared = _declared_distributions()
         undeclared = set()
-        for name in _imported_modules(SRC, src_imports):
+        for name in src_imports:
             if name in stdlib or name in _LOCAL_IMPORTS or name in _OPTIONAL_IMPORTS:
                 continue
             if name in declared or _IMPORT_NAME_TO_DISTRIBUTION.get(name, name) in declared:
@@ -310,9 +329,7 @@ class TestDeclaredDependencies:
             f"{sorted(undeclared)}"
         )
 
-    def test_every_declared_requirement_is_imported(
-        self, src_imports: Mapping[Path, frozenset[str]]
-    ) -> None:
+    def test_every_declared_requirement_is_imported(self, src_imports: frozenset[str]) -> None:
         """A requirement nothing imports is installed on every user's machine
         and reachable by nothing, so it widens the install-time and CVE surface
         for no feature.  Its ``Requires-Dist`` line reads as a contract the code
@@ -323,7 +340,7 @@ class TestDeclaredDependencies:
         half of it is invoked as a tool rather than imported, so gating it
         would encode the tool-versus-library split as an allowlist.
         """
-        imported = _imported_modules(SRC, src_imports)
+        imported = src_imports
         unused = []
         for name in sorted(_declared_distributions()):
             if name in _PIN_ONLY_REQUIREMENTS:
@@ -584,10 +601,6 @@ class TestDevTreeDependencies:
     """
 
     @staticmethod
-    def _dev_trees() -> list[Path]:
-        return [ROOT / name for name in _DEV_TREES]
-
-    @staticmethod
     def _declared_everywhere() -> set[str]:
         groups = _pyproject().get("dependency-groups", {})
         assert isinstance(groups, dict)
@@ -595,47 +608,27 @@ class TestDevTreeDependencies:
             _requirement_name(spec) for group in groups.values() for spec in group
         }
 
-    def test_import_scan_parses_each_file_once(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        tree = tmp_path / "pkg"
-        tree.mkdir()
-        (tree / "a.py").write_text(
-            'import os\nimport importlib\nimportlib.import_module("json")\n', encoding="utf-8"
+    def test_import_candidates_cover_every_import_form(self, tmp_path: Path) -> None:
+        source = tmp_path / "forms.py"
+        source.write_text(
+            "import a1\nimport b1.sub as x, b2\nlazy import c1\nlazy from c2.sub import y\n"
+            "from d1.sub import y; import d2\nfrom d3 \\\n    import y\nimport d4, \\\n    d5\n"
+            "try: import e1  # why\nexcept ImportError: import e2\n"
+            "def f():\n\tfrom g1 import (\n        y,\n    )\n\timport g2\n"
+            "import importlib\nimportlib.import_module('h1.sub')\n"
+            "m = _optional_backend(\n    'h2', reason=str(1))\n"
+            "from . import local1\nfrom .local2 import y\nimport_module('.local3', 'x')\n",
+            encoding="utf-8",
         )
-        (tree / "b.py").write_text("import sys\n", encoding="utf-8")
-        parsed: list[str] = []
-        real_parse = ast.parse
+        imported = _file_imports(source)
+        assert imported == {
+            *("a1", "b1", "b2", "c1", "c2", "d1", "d2", "d3", "d4", "d5", "e1", "e2"),
+            *("g1", "g2", "importlib", "h1", "h2", "x"),
+        }
+        assert imported <= _import_candidates(source)
 
-        def _count(source: str, filename: str = "<unknown>", *args: Any, **kwargs: Any) -> ast.AST:
-            parsed.append(filename)
-            return real_parse(source, filename, *args, **kwargs)
-
-        monkeypatch.setattr(ast, "parse", _count)
-        found = _imported_modules(tree)
-        assert {"os", "json", "sys"} <= found
-        assert sorted(parsed) == sorted(str(path) for path in tree.glob("*.py"))
-        parsed.clear()
-        assert _imported_modules(tree) == found
-        assert parsed == []
-
-    def test_every_dev_tree_import_is_declared(
-        self, dev_imports: Mapping[Path, frozenset[str]]
-    ) -> None:
-        stdlib = set(sys.stdlib_module_names)
-        declared = self._declared_everywhere()
-        local = _local_module_names()
-        undeclared: set[str] = set()
-        # ``dev_imports`` already scanned every file under the dev trees;
-        # walk that map instead of a second rglob + per-file re-lookup.
-        for path, imported in dev_imports.items():
-            external = _EXTERNAL_INTERPRETER_IMPORTS.get(path.relative_to(ROOT).as_posix(), {})
-            for name in imported:
-                if name in stdlib or name in local or name in external:
-                    continue
-                if name in declared or _IMPORT_NAME_TO_DISTRIBUTION.get(name, name) in declared:
-                    continue
-                undeclared.add(name)
+    def test_every_dev_tree_import_is_declared(self) -> None:
+        undeclared = _undeclared_dev_imports(_dev_files(), self._declared_everywhere())
         assert not undeclared, (
             "imported by a test or tool with no requirement line (add it to the "
             "matching [dependency-groups] entry): "
@@ -646,40 +639,33 @@ class TestDevTreeDependencies:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
-        monkeypatch.setattr(self, "_declared_everywhere", lambda: set())
         tests = tmp_path / "tests"
         tests.mkdir()
         peer = tests / "binsync_peer.py"
         peer.write_text("import binsync\n", encoding="utf-8")
-        # The allowlist covers binsync_peer only; feed the same per-file
-        # import map the session scan would have built for these paths.
-        self.test_every_dev_tree_import_is_declared({peer: frozenset({"binsync"})})
+        # The allowlist covers binsync_peer only.
+        assert _undeclared_dev_imports([peer], set()) == set()
         ordinary = tests / "ordinary_test.py"
         ordinary.write_text("import binsync\n", encoding="utf-8")
-        with pytest.raises(AssertionError, match="binsync"):
-            self.test_every_dev_tree_import_is_declared(
-                {peer: frozenset({"binsync"}), ordinary: frozenset({"binsync"})}
-            )
+        assert _undeclared_dev_imports([peer, ordinary], set()) == {"binsync"}
 
-    def test_every_group_requirement_is_reachable(
-        self,
-        src_imports: Mapping[Path, frozenset[str]],
-        dev_imports: Mapping[Path, frozenset[str]],
-    ) -> None:
+    def test_every_group_requirement_is_reachable(self, src_imports: frozenset[str]) -> None:
         groups = _pyproject().get("dependency-groups", {})
         assert isinstance(groups, dict)
-        imported = set()
-        scanned = {**src_imports, **dev_imports}
-        for tree in [SRC, *self._dev_trees()]:
-            for name in _imported_modules(tree, scanned):
-                imported.add(_IMPORT_NAME_TO_DISTRIBUTION.get(name, name))
-        unused = sorted(
-            name
-            for name in {_requirement_name(spec) for group in groups.values() for spec in group}
-            if name not in imported and name not in _GROUP_TOOL_ONLY
-        )
+        unused = {_requirement_name(spec) for group in groups.values() for spec in group}
+        unused -= _GROUP_TOOL_ONLY.keys()
+        unused -= {_IMPORT_NAME_TO_DISTRIBUTION.get(name, name) for name in src_imports}
+        # Smallest first: one parsed file settles a requirement.
+        for path in sorted(_dev_files(), key=lambda path: path.stat().st_size):
+            if any(
+                _IMPORT_NAME_TO_DISTRIBUTION.get(name, name) in unused
+                for name in _import_candidates(path)
+            ):
+                unused -= {
+                    _IMPORT_NAME_TO_DISTRIBUTION.get(name, name) for name in _file_imports(path)
+                }
         assert not unused, (
-            f"declared in a dependency group but imported by nothing: {unused} "
+            f"declared in a dependency group but imported by nothing: {sorted(unused)} "
             "(drop the line, or record why in _GROUP_TOOL_ONLY)"
         )
 
@@ -853,6 +839,18 @@ _GATED_TEST_IMPORTS = {
 _GATE_HELPERS = frozenset({"importorskip", "find_spec"})
 
 
+_GATE_RE = re.compile(rf"(?:{'|'.join(sorted(_GATE_HELPERS))})\s*\(([^()]*)")
+
+
+def _gate_candidates(path: Path) -> set[str]:
+    """Every name :func:`_gated_module_names` finds in *path*, and possibly others."""
+    return {
+        name.split(".", 1)[0]
+        for arguments in _GATE_RE.findall(read_test_file(path))
+        for name in _NAME_LITERAL_RE.findall(arguments)
+    }
+
+
 @cache
 def _gated_module_names(path: Path) -> frozenset[str]:
     """Module names *path* gates tests on, from ``importorskip``/``find_spec`` literals."""
@@ -893,24 +891,27 @@ class TestGatedTestImports:
         from tools.coverage_shards import discover_test_files
 
         undeclared: set[str] = set()
-        gated: set[str] = set()
+        unseen = _GATED_TEST_IMPORTS.keys() - stdlib
         for path in discover_test_files(ROOT / "tests"):
-            for name in _gated_module_names(path):
-                gated.add(name)
-                if name in stdlib or name in _GATED_TEST_IMPORTS:
-                    continue
-                if name in declared or _IMPORT_NAME_TO_DISTRIBUTION.get(name, name) in declared:
-                    continue
-                undeclared.add(name)
+            candidates = _gate_candidates(path)
+            suspects = {
+                name
+                for name in candidates
+                if name not in stdlib
+                and name not in _GATED_TEST_IMPORTS
+                and name not in declared
+                and _IMPORT_NAME_TO_DISTRIBUTION.get(name, name) not in declared
+            }
+            if suspects or candidates & unseen:
+                gated = _gated_module_names(path)
+                undeclared |= suspects & gated
+                unseen -= gated
         assert not undeclared, (
             "gates a test file/test on an undeclared module (add the requirement "
             "line, or a _GATED_TEST_IMPORTS entry with its reason): "
             f"{sorted(undeclared)}"
         )
-        stale = sorted(
-            name for name in _GATED_TEST_IMPORTS if name not in gated and name not in stdlib
-        )
-        assert not stale, f"_GATED_TEST_IMPORTS names no live gate: {stale}"
+        assert not unseen, f"_GATED_TEST_IMPORTS names no live gate: {sorted(unseen)}"
 
 
 class TestTopLevelExports:
@@ -960,10 +961,9 @@ class TestCollectedTestFiles:
     Following imports proves a file was reached, not that its tests were
     collected: a renamed file, a ``python_files`` narrowing, or a new
     module-level gate drops a file's tests with the suite still green.
-    The child run is the full-suite collect (about 30 s here, once per
-    session through ``build_once``); a file missing in it is excused only
-    when ``-rs`` names it, which is how the declib/angr-gated files skip
-    whole in a venv without those extras. Discovery is recursive
+    A file missing from ``collect_inventory.inventory`` is excused only when
+    its skip is reported, which is how the declib/angr-gated files skip whole
+    in a venv without those extras. Discovery is recursive
     (``rglob``) over pytest's default ``python_files`` (``test_*.py`` and
     ``*_test.py``): pytest collects ``tests/sub/test_*.py`` and
     ``tests/sub/helper_test.py`` too, so a top-level or single-pattern
@@ -971,30 +971,15 @@ class TestCollectedTestFiles:
     """
 
     def test_every_test_file_is_collected_or_named_skipped(
-        self, tmp_path_factory: pytest.TempPathFactory
+        self, request: pytest.FixtureRequest
     ) -> None:
-        # Overlap the collect subprocess with the file walk below: the
-        # collect spends its seconds importing every test module while
-        # this test only needs the ``tests/`` file names, so running them
-        # sequentially pays both back to back (mirrors coverage shards).
-        collecting = start_collect_only(tmp_path_factory)
         files = {
             path.relative_to(ROOT).as_posix()
             for path in _tests_py_files()
             if path.name.startswith("test_") or path.name.endswith("_test.py")
         }
-        output = collecting.finish()
-        out = str(output["stdout"]) + str(output["stderr"])
-        assert output["returncode"] == 0, (
-            str(output["stdout"])[-2000:] + str(output["stderr"])[-2000:]
-        )
-        collected = {
-            line.split("::", 1)[0]
-            for line in out.splitlines()
-            if line.startswith("tests/") and "::" in line
-        }
-        skipped = set(re.findall(r"SKIPPED \[\d+\] (tests/\S+?):\d+:", out))
-        accounted = collected | skipped
+        found = inventory(request)
+        accounted = {nodeid.partition("::")[0] for nodeid in found.nodeids} | found.skipped_files
         assert files, "no test files found"
         assert accounted == files, (
             "collected-or-named-skipped test files differ from pytest's "

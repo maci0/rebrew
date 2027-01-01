@@ -12,6 +12,7 @@ balanced parameter list.
 from __future__ import annotations
 
 import re
+import string
 import tempfile
 from pathlib import Path
 
@@ -32,7 +33,11 @@ _BANNED_RE = re.compile(
     r"\b(?:__cdecl|__stdcall|__fastcall|__thiscall|__declspec|const|volatile|RBW_\w+)\b"
 )
 
-_NAME = st.from_regex(r"\A[A-Za-z_][A-Za-z0-9_]{0,15}\Z", fullmatch=True)
+_NAME = st.builds(
+    str.__add__,
+    st.sampled_from(string.ascii_letters + "_"),
+    st.text(string.ascii_letters + string.digits + "_", max_size=15),
+)
 
 _RETURN_TYPES = st.sampled_from(
     ["void", "int", "unsigned int", "char *", "struct Foo *", "unsigned short", "long", "float"]
@@ -109,13 +114,7 @@ def _write(tmp: str, data: bytes) -> Path:
     return path
 
 
-@settings(max_examples=150, deadline=None)
-@given(_c_source())
-# Pin a banned-token definition: drawn chunks are sampled by kind, so a run
-# can draw only junk/struct chunks and the loop below asserts nothing; an
-# extractor returning [] for every input would pass unseen.
-@example(b"__cdecl int __stdcall Foo(const char *s, int (*fn)(int)) { return 0; }\n")
-def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:  # type: ignore[misc]
+def _check_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:  # type: ignore[misc]
     """Every emitted signature is Ghidra-safe and never raises on junk input.
 
     The normalizer's contract: one line, no MSVC calling conventions, no
@@ -148,12 +147,7 @@ def test_extract_function_signatures_normalized_for_ghidra(data: bytes) -> None:
             assert "(*" not in sig, sig
 
 
-@settings(max_examples=150, deadline=None)
-@given(_c_source())
-# Pin a struct definition for the same reason: junk-only draws yield no
-# structs, so the loops below would assert nothing on those examples.
-@example(b"struct Bar { int a; };\n")
-def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:  # type: ignore[misc]
+def _check_struct_extraction_yields_balanced_bodies(data: bytes) -> None:  # type: ignore[misc]
     """Struct extraction never raises and never emits an unbalanced body.
 
     Both are fed verbatim to Ghidra's ``parse-c-structure``, so a missing
@@ -181,3 +175,15 @@ def test_struct_extraction_yields_balanced_bodies(data: bytes) -> None:  # type:
             assert "\x00" not in text
             if "{" in text:
                 assert text.count("{") == text.count("}"), text
+
+
+@settings(max_examples=150, deadline=None)
+@given(_c_source())
+# Pin a banned-token definition and a struct: drawn chunks are sampled by kind, so a run
+# can draw only junk, and an extractor returning [] for every input would pass unseen.
+@example(b"__cdecl int __stdcall Foo(const char *s, int (*fn)(int)) { return 0; }\n")
+@example(b"struct Bar { int a; };\n")
+def test_generated_sources_yield_signatures_and_structs(data: bytes) -> None:
+    """Both extractors over the same drawn source."""
+    _check_extract_function_signatures_normalized_for_ghidra(data)
+    _check_struct_extraction_yields_balanced_bodies(data)

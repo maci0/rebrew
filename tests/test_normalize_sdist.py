@@ -6,13 +6,13 @@ import gzip
 import io
 import os
 import stat
-import subprocess
-import sys
 import tarfile
 import zipfile
 from pathlib import Path
+lazy import subprocess
 
 import pytest
+from python_server import run_python
 
 from tools.normalize_sdist import normalize
 
@@ -42,16 +42,7 @@ def _run(*paths: Path, epoch: str | None = str(EPOCH)) -> subprocess.CompletedPr
     env = {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}
     if epoch is not None:
         env["SOURCE_DATE_EPOCH"] = epoch
-    return subprocess.run(
-        [sys.executable, str(SCRIPT), *map(str, paths)],
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=60,
-        check=False,
-    )
+    return run_python([str(SCRIPT), *map(str, paths)], env=env, timeout=60)
 
 
 class TestNormalizeSdist:

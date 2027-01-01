@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from python_server import CLI, run_python
 from source_util import write_source
 
 from rebrew.cli import EXIT_ERROR, EXIT_OK
@@ -1753,22 +1754,11 @@ class TestModuleExecution:
         """`python -m rebrew.doctor` ran `main_entry()` at import position 1208,
         before the six `check_*` helpers defined below it, so the first check
         raised NameError instead of printing the report."""
-        import subprocess
-        import sys
-
         (tmp_path / "rebrew-project.toml").write_text(
             '[project]\ndefault_target = "T"\n\n[targets.T]\nbinary = "t.exe"\n',
             encoding="utf-8",
         )
-        proc = subprocess.run(
-            [sys.executable, "-m", "rebrew.doctor"],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
-        )
+        proc = run_python(["-m", "rebrew.doctor"], preload=CLI, cwd=tmp_path)
         assert "NameError" not in proc.stderr
         assert "Traceback" not in proc.stderr
         # The only failing check here is the missing target binary, so the

@@ -23,6 +23,7 @@ lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.pgsql import PgsqlStore, validate_pgsql_settings
 lazy from rebrew.metadata.replication import JOURNAL_PATH, RoutedStore
 lazy from rebrew.metadata.sqlite import SqliteStore
+lazy from rebrew.metadata.sqlite import database_token as database_token
 lazy from rebrew.registry import iter_optional_provider_dicts
 lazy from rebrew.utils import load_tomllib, sha256_file
 lazy from rebrew.workspace.config import CONFIG_NAME, walk_up_to_root

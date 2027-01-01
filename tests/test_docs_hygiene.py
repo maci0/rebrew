@@ -29,11 +29,13 @@ import ast
 import re
 from functools import cache
 from pathlib import Path
+lazy from collections.abc import Mapping
 
 from cli_json import cli_reference_text
-from parse_util import package_py_files, package_py_text
-from stmt_walk import iter_statements
+from package_scan import package_scan
 from typer_command_cache import cached_command
+lazy import pytest
+lazy from package_scan import FileFacts
 
 from rebrew.app.builtins import BUILTIN_COMPONENTS
 from rebrew.app.plugin import Panel
@@ -97,9 +99,9 @@ RULE_FILES = (
 CONTRIBUTOR_DOCS = (
     ROOT / "README.md",
     ROOT / "CONTRIBUTING.md",
-    ROOT / "docs" / "ADDING_A_COMMAND.md",
-    ROOT / "docs" / "CI.md",
-    ROOT / "docs" / "DEVELOPMENT.md",
+    ROOT / "docs" / "contributing" / "ADDING_A_COMMAND.md",
+    ROOT / "docs" / "contributing" / "CI.md",
+    ROOT / "docs" / "contributing" / "DEVELOPMENT.md",
 )
 
 
@@ -911,62 +913,37 @@ def _external_allowlist(pkg: Path) -> set[str] | None:
     return set(_EXTERNALS_NAME_RE.findall(match.group(1)))
 
 
-@cache
-def _import_statements(path: Path) -> tuple[ast.Import | ast.ImportFrom, ...]:
-    """The import statements of one module, at any nesting depth, parsed once per process."""
-    text = package_py_text(path)
-    if "import" not in text:
-        return ()
-    tree = ast.parse(text)
-    return tuple(n for n in iter_statements(tree) if isinstance(n, ast.Import | ast.ImportFrom))
-
-
-@cache
-def _package_py_files() -> tuple[Path, ...]:
-    """Packaged ``*.py`` paths under ``src/rebrew``; import gates re-walk once."""
-    return package_py_files(PACKAGE_ROOT)
-
-
-@cache
-def _files_by_top_package() -> dict[str, tuple[Path, ...]]:
-    """Packaged ``*.py`` grouped by top package; grouping once beats rescans."""
-    grouped: dict[str, list[Path]] = {}
-    for path in _package_py_files():
-        grouped.setdefault(path.relative_to(PACKAGE_ROOT).parts[0], []).append(path)
-    return {name: tuple(paths) for name, paths in grouped.items()}
-
-
-@cache
-def _file_imported_modules(path: Path) -> frozenset[str]:
+def _file_imported_modules(facts: FileFacts) -> set[str]:
     """``rebrew.*`` modules one file imports, at any call depth."""
     found: set[str] = set()
-    for node in _import_statements(path):
-        if isinstance(node, ast.ImportFrom):
-            if node.module == "rebrew":
-                # `from rebrew import utils` names rebrew.utils; a dunder
-                # (`__version__`) is a root-package attribute, not a module.
-                found.update(f"rebrew.{a.name}" for a in node.names if not a.name.startswith("__"))
-            elif node.module and node.module.startswith("rebrew."):
-                found.add(node.module)
-        elif isinstance(node, ast.Import):
-            found.update(a.name for a in node.names if a.name.startswith("rebrew."))
-    return frozenset(found)
+    for node in facts.imports:
+        if node.level is None:
+            found.update(name for name in node.names if name.startswith("rebrew."))
+        elif node.module == "rebrew":
+            # `from rebrew import utils` names rebrew.utils; a dunder
+            # (`__version__`) is a root-package attribute, not a module.
+            found.update(f"rebrew.{name}" for name in node.names if not name.startswith("__"))
+        elif node.module and node.module.startswith("rebrew."):
+            found.add(node.module)
+    return found
 
 
-@cache
-def _imported_modules(pkg_name: str) -> frozenset[str]:
-    """Every ``rebrew.*`` module imported under the named top package.
+def _imported_modules(files: Mapping[Path, FileFacts]) -> dict[str, set[str]]:
+    """Every ``rebrew.*`` module imported under each top package.
 
     A deferred import is still a dependency: ``catalog`` may pull in
     ``binary_loader`` inside a function, and the allowlist says so.
     """
-    found: set[str] = set()
-    for path in _files_by_top_package().get(pkg_name, ()):
-        found.update(_file_imported_modules(path))
-    return frozenset(found)
+    found: dict[str, set[str]] = {}
+    for path, facts in files.items():
+        package = path.relative_to(PACKAGE_ROOT).parts[0]
+        found.setdefault(package, set()).update(_file_imported_modules(facts))
+    return found
 
 
-def test_package_imports_stay_inside_their_allowlist() -> None:
+def test_package_imports_stay_inside_their_allowlist(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
     """Each package imports only what its ``AGENTS.md`` ``Externals`` line lists.
 
     The allowlist is the dependency direction between the subpackages: a leaf
@@ -977,13 +954,14 @@ def test_package_imports_stay_inside_their_allowlist() -> None:
     """
     violations: list[str] = []
     gated: list[str] = []
+    imported = _imported_modules(package_scan(tmp_path_factory).files)
     packages = sorted(p for p in PACKAGE_ROOT.iterdir() if (p / "__init__.py").is_file())
     for pkg in packages:
         allowlist = _external_allowlist(pkg)
         if allowlist is None:
             continue
         gated.append(pkg.name)
-        modules = sorted(_imported_modules(pkg.name))
+        modules = sorted(imported.get(pkg.name, ()))
         prefix = pkg.name + "."
         for module in modules:
             target = module.removeprefix("rebrew.")
@@ -1005,7 +983,9 @@ def test_package_imports_stay_inside_their_allowlist() -> None:
 _PRIVATE_IMPORT_EXEMPT = "rebrew.matcher.mutations"
 
 
-def test_no_module_imports_another_modules_private_name() -> None:
+def test_no_module_imports_another_modules_private_name(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
     """No module reaches into a sibling's ``_name``; the exemption is narrow.
 
     An underscore marks a name its own module may change or drop, so a caller
@@ -1018,29 +998,28 @@ def test_no_module_imports_another_modules_private_name() -> None:
     """
     violations: list[str] = []
     scanned = 0
-    for path in _package_py_files():
+    for path, facts in sorted(package_scan(tmp_path_factory).files.items()):
         module = "rebrew." + ".".join(path.relative_to(PACKAGE_ROOT).with_suffix("").parts)
         if module == "rebrew.__init__":
             continue
         scanned += 1
         if module.startswith(_PRIVATE_IMPORT_EXEMPT):
             continue
-        for node in _import_statements(path):
-            if (
-                isinstance(node, ast.ImportFrom)
-                and node.module
-                and node.module.startswith("rebrew")
-            ):
-                for alias in node.names:
-                    if alias.name.startswith("_") and not alias.name.startswith("__"):
-                        violations.append(
-                            f"{path.relative_to(ROOT)}:{node.lineno} -> {node.module}.{alias.name}"
-                        )
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    tail = alias.name.rsplit(".", 1)[-1]
-                    if alias.name.startswith("rebrew.") and tail.startswith("_"):
-                        violations.append(f"{path.relative_to(ROOT)}:{node.lineno} -> {alias.name}")
+        for node in facts.imports:
+            for name in node.names:
+                if node.level is None:
+                    tail = name.rsplit(".", 1)[-1]
+                    if name.startswith("rebrew.") and tail.startswith("_"):
+                        violations.append(f"{path.relative_to(ROOT)}:{node.line} -> {name}")
+                elif (
+                    node.module
+                    and node.module.startswith("rebrew")
+                    and name.startswith("_")
+                    and not name.startswith("__")
+                ):
+                    violations.append(
+                        f"{path.relative_to(ROOT)}:{node.line} -> {node.module}.{name}"
+                    )
 
     assert scanned > 100, f"scanned only {scanned} modules — the walk is broken"
     assert not violations, (

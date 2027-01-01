@@ -123,9 +123,7 @@ def _record_with_valid_identity(draw: st.DrawFn) -> dict[str, Any]:  # type: ign
     return record
 
 
-@settings(max_examples=_MAX_EXAMPLES, deadline=None)
-@given(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=8))
-def test_entry_from_record_never_raises(record: dict[str, Any]) -> None:  # type: ignore[misc]
+def _check_entry_from_record_never_raises(record: dict[str, Any]) -> None:  # type: ignore[misc]
     """Any record shape coerces to None or a fully-typed entry — never raises."""
     entry = _entry_from_record(record)
     if entry is not None:
@@ -207,9 +205,7 @@ def test_well_typed_record_survives_with_its_fields(record: dict[str, Any]) -> N
     assert entry.source_sha == record.get("source_sha", "")
 
 
-@settings(max_examples=_MAX_EXAMPLES, deadline=None)
-@given(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=8))
-def test_entry_from_record_malformed_fields_rejected(record: dict[str, Any]) -> None:  # type: ignore[misc]
+def _check_entry_from_record_malformed_fields_rejected(record: dict[str, Any]) -> None:  # type: ignore[misc]
     """A record whose required fields are mistyped returns None, not a half entry.
 
     The previous form asserted only necessary conditions on the *input*
@@ -258,6 +254,14 @@ def test_entry_from_record_malformed_fields_rejected(record: dict[str, Any]) -> 
     assert entry.score == (0.0 if raw_score is None else raw_score)
     raw_mutations = record.get("mutations", ())
     assert entry.mutations == tuple(raw_mutations)
+
+
+@settings(max_examples=_MAX_EXAMPLES, deadline=None)
+@given(st.dictionaries(st.sampled_from(_RECORD_KEYS), _json_value, max_size=8))
+def test_entry_from_drawn_record(record: dict[str, Any]) -> None:
+    """Both record properties over the same drawn record."""
+    _check_entry_from_record_never_raises(record)
+    _check_entry_from_record_malformed_fields_rejected(record)
 
 
 def _optional_fields_survive(record: dict[str, Any]) -> bool:

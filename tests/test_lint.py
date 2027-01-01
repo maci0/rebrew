@@ -317,8 +317,10 @@ class TestDuplicateVA:
 
         from typer.testing import CliRunner
 
+        import rebrew.lint as lint_mod
         from rebrew.lint import app
 
+        monkeypatch.setattr(lint_mod, "_FILE_LINT_CACHE_MIN_FILES", 4)
         monkeypatch.chdir(tmp_path)
         shared = tmp_path / "a_globals.c"
         write_source(
@@ -328,7 +330,7 @@ class TestDuplicateVA:
             metadata_fields={"SERVER.0x10050000": {"kind": "DATA", "size": 4}},
         )
         files = [shared]
-        for i in range(70):
+        for i in range(6):
             va = 0x10010000 + i * 0x100
             path = tmp_path / f"f{i:03d}.c"
             write_source(
@@ -4016,6 +4018,7 @@ class TestW031Cli:
         import rebrew.lint as lint_mod
         from rebrew.lint import app
 
+        monkeypatch.setattr(lint_mod, "_FILE_LINT_CACHE_MIN_FILES", 4)
         cfg = self._cfg(tmp_path)
         write_store_fixture(
             tmp_path / "rebrew-data.toml",
@@ -4099,6 +4102,7 @@ class TestW031Cli:
         import rebrew.lint as lint_mod
         from rebrew.lint import app
 
+        monkeypatch.setattr(lint_mod, "_FILE_LINT_CACHE_MIN_FILES", 4)
         cfg = self._cfg(tmp_path)
         write_store_fixture(
             tmp_path / "rebrew-data.toml",
@@ -4999,3 +5003,23 @@ def test_stat_tuple_distinguishes_same_stat_rewrite(tmp_path: Path) -> None:
     os.utime(path, ns=(aged, aged))
     aged_tuple = _stat_tuple(path)
     assert aged_tuple is not None and len(aged_tuple) == 4
+
+
+def test_w039_reports_a_missing_size_status_with_a_size(tmp_path: Path) -> None:
+    from rebrew.lint.metadata_rules import check_W039_answered_missing_size
+    from rebrew.metadata.functions import save_metadata
+
+    cfg: Any = SimpleNamespace(metadata_dir=tmp_path)
+    save_metadata(
+        tmp_path,
+        {
+            ("GAME", 0x1000): {"status": "MISSING_SIZE", "size": 6},
+            ("GAME", 0x2000): {"status": "MISSING_SIZE"},
+            ("GAME", 0x3000): {"status": "EXACT", "size": 6},
+        },
+    )
+    (result,) = check_W039_answered_missing_size(cfg)
+    ((_line, code, message),) = result.warnings
+    assert code == "W039"
+    assert message.startswith("GAME.0x00001000 ")
+    assert check_W039_answered_missing_size(cfg, preloaded_metadata={}) == []

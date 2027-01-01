@@ -163,6 +163,7 @@ class TestErrorsLazyExports:
             "FingerprintError",
             "HostError",
             "IdentifierRenameRefused",
+            "KeepLocal",
             "KunaNoBodyError",
             "KunaProcessError",
             "LibIndexUnavailable",
@@ -247,6 +248,7 @@ class TestErrorsLazyExports:
             "FingerprintError",
             "HostError",
             "IdentifierRenameRefused",
+            "KeepLocal",
             "KunaNoBodyError",
             "KunaProcessError",
             "LibIndexUnavailable",
@@ -951,7 +953,15 @@ class TestDocumentedLibrarySurface:
     _MODULE_RE = re.compile(r"`(rebrew(?:\.[a-z_][a-z_0-9]*)*)`")
 
     def _doc_paths(self) -> tuple[Path, ...]:
-        return (ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md")))
+        docs = ROOT / "docs"
+        return (
+            ROOT / "README.md",
+            *(
+                path
+                for folder in (docs, docs / "contributing", docs / "performance", docs / "research")
+                for path in sorted(folder.glob("*.md"))
+            ),
+        )
 
     def test_documented_imports_resolve(self) -> None:
         missing: list[str] = []

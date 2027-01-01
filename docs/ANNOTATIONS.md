@@ -108,6 +108,7 @@ source comments or rewrites obsolete blocks.
 | W036 | Stray `rebrew-data.toml` or `rebrew-functions.toml`. See [stray stores](#stray-stores). |
 | W037 | A data row's size or type extent disagrees with its definition. See [data extent warnings](#data-extent-warnings). |
 | W038 | Overlapping named data rows in one module. See [data extent warnings](#data-extent-warnings). |
+| W039 | A function row has the status `MISSING_SIZE` and a size. `rebrew verify --fix-sizes` removes the status. |
 
 ### Assembly warnings
 

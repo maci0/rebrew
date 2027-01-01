@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 278 surfaces: 242 leaf commands and 36 groups, including the
+The CLI exposes 279 surfaces: 243 leaf commands and 36 groups, including the
 root. `rebrew` gives the overview; `rebrew help <command>` or
 `rebrew <command> --help` (`-h`) gives arguments, defaults, and examples. See
 [CLI migration](CLI_MIGRATION.md) for
@@ -159,7 +159,7 @@ nested operations.
 | [`rebrew cache`](#rebrew-cache) | 3 | Manage the compile result cache (.rebrew/compile_cache/). |
 | [`rebrew skills`](#rebrew-skills) | 3 | Discover and display agent skills bundled with rebrew. |
 | [`rebrew library`](#rebrew-library) | 18 | Identify libraries, compare code, and manage source providers and compiler settings. |
-| [`rebrew toolchain`](#rebrew-toolchain) | 12 | Manage compiler profiles and Docker images for shipped toolchains. |
+| [`rebrew toolchain`](#rebrew-toolchain) | 13 | Manage compiler profiles and Docker images for shipped toolchains. |
 | [`rebrew binsync`](#rebrew-binsync) | 9 | Synchronize Git-backed state or exchange raw BinSync artifacts. |
 | [`rebrew source`](#rebrew-source) | 34 | Organize, import, and inspect C sources. |
 | [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
@@ -220,8 +220,8 @@ first argument after root options (`-o`/`--output`, `-v`, `-q`, `-V`,
 root and imports no other command modules. No command, root `--help`, a
 plugin, or an unknown name or option triggers full composition. Built-ins win
 name collisions; only full composition warns about the skipped plugin.
-The [Cordis guide](CORDIS.md) owns dependency, ownership, failure, and
-teardown contracts; the [tutorial](CORDIS_TUTORIAL.md) runs them end to end.
+The [Cordis guide](contributing/CORDIS.md) owns dependency, ownership, failure, and
+teardown contracts; the [tutorial](contributing/CORDIS_TUTORIAL.md) runs them end to end.
 
 A CLI plugin whose module fails to import becomes a stub command reporting the
 missing dependency (exit 2), as built-ins do when an optional dependency is
@@ -614,7 +614,7 @@ Output prefixes for unambiguous parsing:
 |--------|---------|
 | `[COMPILE_ERROR]` | Source failed to compile |
 | `[MISSING_FILE]` | Source file not found |
-| `[MISSING_SIZE]` | No stored SIZE: backfill with `--fix-sizes` |
+| `[MISSING_SIZE]` | No stored SIZE: backfill with `--fix-sizes`, which also removes this status from rows that have a size |
 | `[FAIL]` / `[xx.x%]` | Compiled but bytes differ (percentage = match) |
 
 | Argument or option | Type | Default | Meaning |
@@ -725,7 +725,7 @@ Project rules in `rebrew-project.toml` `[project.lint]`:
 - `indent_style`: "spaces", "tabs", or "none" (default)
 - `max_line_length`: integer (default: 200)
 
-Full code reference: [ANNOTATIONS.md](ANNOTATIONS.md) (11 E-codes, 24 W-codes; unassigned numbers are reserved, not emitted).
+Full code reference: [ANNOTATIONS.md](ANNOTATIONS.md) (11 E-codes, 25 W-codes; unassigned numbers are reserved, not emitted).
 
 `rebrew lint` checks the source corpus: optional ADDRESS anchors and dedicated
 metadata. **W028** flags a FUNCTION/STUB binding (qualified `MODULE.0xVA` row)
@@ -743,7 +743,8 @@ row with its `name`'s definition in its owning `file` (an `extern` view for a
 definition plus separately defined interior names and pads, each an `alias` row
 in the same file whose `backing` names the allocation) is measured as the
 contiguous run of those definitions; a hole is reported by address. **W038**
-reports overlapping named rows within one module. Environment/setup health
+reports overlapping named rows within one module. **W039** reports a
+`MISSING_SIZE` row that has a size. Environment/setup health
 belongs to `rebrew doctor`.
 
 | Argument or option | Type | Default | Meaning |
@@ -1530,7 +1531,11 @@ Writes and output:
 
 `rebrew source rename MODULE.0xVA NEW --shared-definition --dry-run --json` scopes
 acknowledgement to rows sharing the selected source definition. Independent
-twins remain separate; `--all-modules` retains its wider meaning.
+twins remain separate; `--all-modules` retains its wider meaning. For
+same-file conditional definitions, configured target conditions must distinguish
+the selected body and every affected reference. A reference visible to both
+definitions refuses the rename. This scope preserves the shared file path and
+requires separate review for assembly provenance.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -5192,7 +5197,7 @@ include spellings. Caching is bypassed for directory, absolute or traversal
 include spellings, nested includes, macros/unsupported preprocessing, image
 `CL`/`_CL_` flags, response files, debug/PDB/PCH, and dependency, preprocess or
 assembly output. `/Fd` alone is allowed with the nondebug flag set. Docker/Podman
-shared Wine prefixes and LINK/LIB are never cached. Source/header content changes
+runs and LINK/LIB are never cached. Source/header content changes
 invalidate entries even with unchanged size and mtime; success is published only
 if before/after inputs agree. Cache reuse leaves generated CMake files and their
 mtimes untouched.
@@ -5717,7 +5722,7 @@ Exit 0 only when `mismatches` is empty **and** SHA-256(reasm) equals the origina
 `--strict-catalog` also fails on non-empty `skipped_catalog`. Passthrough
 keeps the SHA equal when a splice is skipped; compile/drift failures still
 exit 1. Workspace CI recipes (`verify --compare`,
-`rebrew build round-trip --strict-catalog`): [CI.md](CI.md).
+`rebrew build round-trip --strict-catalog`): [CI.md](contributing/CI.md).
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -7089,7 +7094,8 @@ the body's `size`, its offset in its section, and the object's text size. With
 one code section, `va - object_offset` is the member start VA; a `/Gy` object
 gives each function its own COMDAT section, so offsets are 0 and each `va`
 places only that function. Present means 85% of non-relocation bytes match with
-at least 48 fixed bytes; smaller bodies stay unknown. A match shows the image
+at least 48 fixed bytes; smaller bodies stay unknown, as do bodies whose
+relocations leave no 8-byte window to search for. A match shows the image
 contains the bytes, not that the linker selected this member: shared inline
 copies and masked wrappers can appear elsewhere.
 
@@ -7340,6 +7346,7 @@ a host binary. See [TOOLCHAIN.md](TOOLCHAIN.md).
 | `rebrew toolchain build` | Build a toolchain's docker image from the recompile-toolchains checkout. |
 | `rebrew toolchain check-updates` | Detect upstream drift in pinned toolchain sources. |
 | `rebrew toolchain update` | Report the pin a toolchain source would take from current upstream. |
+| `rebrew toolchain execute-action` | Run one compile action from standard input in the unshare sandbox. |
 | `rebrew toolchain host-import` | Unpack a profile image's /opt tree for `execution_backend = "host"`. |
 | `rebrew toolchain install-wibo` | Download wibo into tools/wibo if missing; keep existing installations. |
 
@@ -7538,6 +7545,15 @@ and `smoke --print-goldens` then rebuild tree, image and smoke golden.
 | --- | --- | --- | --- |
 | `NAME` | str | required | Toolchain name (e.g. msvc-6.0, watcom-2.0-win32) |
 | `--json` | flag | `False` | Output results as JSON |
+
+### `rebrew toolchain execute-action`
+
+`rebrew toolchain execute-action [OPTIONS]`
+
+Run one [compile action](COMPILE_ACTIONS.md#worker-command) for a build launcher:
+one JSON request line on stdin, one JSON response line on stdout. The profile
+image must already be prepared for the `unshare` backend; nothing is fetched. A
+declined action and a failed compile are both responses with exit status 0.
 
 ### `rebrew toolchain host-import`
 
@@ -8581,7 +8597,7 @@ Op details the contract leaves open:
   its cap answers 400 `invalid-request` naming the cap. At both caps the search
   compiles at most 10,000 candidates plus the champion once more, about 1,460 s
   at the measured 585 ms per compile and compare
-  ([PERFORMANCE.md](PERFORMANCE.md)) over the GA's default 4 parallel jobs,
+  ([performance notes](PERFORMANCE.md)) over the GA's default 4 parallel jobs,
   inside the op's 3600 s deadline.
 - `rebrew.retained_source_operation` `variants` and `decompme` write the candidate over `source` verbatim. When
   its own `ADDRESS` comment for `va` names the function other than the registry does, the private copy's
@@ -8914,7 +8930,7 @@ not enforced rules). `--min-lines` selects files with at least N lines
 ## Examples
 
 Workflows: [Getting started](GETTING_STARTED.md),
-[matching and verification](WORKFLOW.md), [project CI](CI.md#project--workspace-ci).
+[matching and verification](WORKFLOW.md), [project CI](contributing/CI.md#project--workspace-ci).
 Each command section lists its options and details.
 
 ## Internal Modules

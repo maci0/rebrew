@@ -415,6 +415,11 @@ when set, like the tool runs):
 Objects match a fresh-sandbox build byte for byte; MSVC records the object path,
 so compare objects compiled to the same `/Fo` path.
 
+### Compiles run by a build launcher
+
+A launcher that sets `REBREW_ACTION_SOCKET` is offered each eligible unshare
+compile and can decline it. See [compile actions](COMPILE_ACTIONS.md).
+
 ## MSVC6 Toolchain (Compile Backend)
 
 The `rebrew/msvc:6.0-win32` image supplies MSVC6 and its Wine runtime, run by
@@ -673,7 +678,7 @@ as are the dated Open Watcom `ow-snapshot` assets (a rolling name under a
 versioned tag). Every other pin (decomp.me / archive.org payloads,
 16-bit media in the recompile-toolchains checkout) is immutable and
 reported as static, as is a profile whose name carries its pinned commit
-(`ack-6.2-7afa32a-linux386`): a later commit is a new profile. Scheduled workflow and token mapping: [CI.md](CI.md).
+(`ack-6.2-7afa32a-linux386`): a later commit is a new profile. Scheduled workflow and token mapping: [CI.md](contributing/CI.md).
 
 Pins belong to recompile-toolchains: rebrew reads its generated
 `toolchains.json`, vendored byte for byte as
@@ -1485,6 +1490,23 @@ Select a profile with [compiler detection](#toolchain-detection-doctor-alignment
 and search breadth with [flag sweep tiers](FLAG_SWEEP_TIERS.md). The
 [workflow guide](WORKFLOW.md) covers comparing, diagnosing, and matching
 functions.
+
+## CMake Wine prefixes
+
+On Docker, Podman, Edera and sbx, `rebrew build driver` initializes one Wine
+prefix per toolchain ([`REBREW_WINEPREFIX`](CONFIG.md)) and runs each tool on a
+private copy of it, mounted at the prefix's own path. Copies live in
+`<prefix>/.jobs` and are reused. A copy is discarded when its run times out, is
+cancelled, or ends with exit code 125 or higher.
+
+- Compile-only runs of one toolchain overlap. LINK, LIB, RC and compiles that
+  can write a file shared with other compiles (`/Zi`, `/ZI`, `/Gm`, `/Gi`, BCC32
+  `-H`) run one at a time, as does a compile with a response file, whose flags
+  are not inspected.
+- The pool grows to the peak number of concurrent runs and has no limit of its
+  own: bound it with the build's `-j`. A copy is about 600 MB for `msvc-6.0`.
+  Filesystems with reflinks (Btrfs, XFS) share its blocks; others store it in full.
+- Windows hosts run every tool on the initialized prefix, one at a time.
 
 ## Native build timestamps
 

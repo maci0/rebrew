@@ -1,4 +1,4 @@
-.PHONY: help doctor setup clean test test-one test-failed platforms lint fix format format-check biome-check biome-format check build sbom all pr-check ensure-local-gates ensure-clean-tree \
+.PHONY: help doctor setup clean test test-all test-one test-failed platforms lint fix format format-check biome-check biome-format check build sbom all pr-check ensure-local-gates ensure-clean-tree \
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check types audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl warn-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
@@ -45,7 +45,7 @@ SHELL := /bin/sh
 # environment the manifest does not describe.  --locked fails that instead.
 # --group similarity pulls the sibling resembl path dep (not a PyPI extra);
 # --group m2c is git-only (decompiler) and installed by setup so local
-# `make test` matches CI's test job.
+# `make test-all` matches CI's test job.
 # Keep in step with the `resembl-ref` / `resembl-sha` / `uv-version` input
 # defaults in .github/actions/uv-env/action.yml (CI's single pin site) and the
 # resembl version recorded in uv.lock (path dep).  `make setup` prints the
@@ -338,7 +338,8 @@ help:
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
 		'  make rust               # install the pinned Rust toolchain (python-flirt sdist build)' \
 		'  make clean              # remove build/dist artifacts and caches' \
-		'  make test               # full suite + fixture/idempotency gates (CI test job; uv, test extras, nasm, bun, GNU patch, cc/pkg-config/json-c; biome optional)' \
+		'  make test               # everyday suite without the tests in tests/costly_tests.txt + fixture/idempotency gates (tools as for test-all)' \
+		'  make test-all           # full suite + fixture/idempotency gates (CI test job; uv, test extras, nasm, bun, GNU patch, cc/pkg-config/json-c; biome optional)' \
 		'  make test-one T=<node>  # one file/nodeid, e.g. T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target; FLAGS="-k …" to narrow (quotes required)' \
 		'  make test-failed        # rerun only the failures from the last make test/test-one run (--lf)' \
 		'  make coverage           # full suite under slipcover with the COV_FLOOR fail-under gate' \
@@ -1510,8 +1511,10 @@ doctor:
 # scrub (CPATH/C_INCLUDE_PATH/…) matches the c-*-check recipes: an ambient
 # include or compiler-path variable would otherwise leak into the cc
 # subprocesses tests spawn and change the objects they build.
+# `make test` leaves out the tests in tests/costly_tests.txt (tests/everyday.py);
+# `make test-all`, the pre-push hook, `make coverage` and CI run every test.
 # The gen-fixtures + idempotency gates run after the suite so a green
-# `make test` matches CI's test job (coverage owns the floor there;
+# `make test-all` matches CI's test job (coverage owns the floor there;
 # `make coverage` still runs only the suite under slipcover).
 # `tests/test_platforms.py` is ignored here (and dropped from the coverage
 # shards): `make platforms` / the CI platforms job run it alone on every
@@ -1519,13 +1522,17 @@ doctor:
 # It stays collected by bare `pytest tests` (the collection audits prove
 # it) and runnable via `make test-one T=tests/test_platforms.py`; a
 # platform-only failure now surfaces in `make platforms`, not pre-push.
+EVERYDAY = --everyday
 test: ensure-resembl ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-biome warn-clang warn-gcc warn-cmake warn-ninja warn-objdump warn-objconv warn-jq warn-pdbutil warn-kuna warn-mingw warn-openssl warn-diec warn-toolchains warn-test-projects warn-git warn-ffmpeg ensure-uv ensure-test-extras
 	@echo "SKIPPED-test-platforms: tests/test_platforms.py excluded here (runs under 'make platforms' / CI platforms job only)"
 	mkdir -p build/coverage
 	env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH -u GCC_COMPARE_DEBUG -u GCC_COMPARE_DEBUG_SECOND -u CFLAGS -u CPPFLAGS -u LDFLAGS -u CXXFLAGS -u CC -u CXX -u CPP -u AR -u LD -u NM -u RANLIB -u PKG_CONFIG_PATH -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_SYSROOT_DIR -u TARGET_CC -u TARGET_CXX -u TARGET_AR -u HOST_CC -u HOST_CXX -u HOST_AR -u CMAKE_ARGS -u CARGO_ENCODED_RUSTFLAGS -u CARGO_BUILD_TARGET -u CARGO_TARGET_DIR -u CARGO_INCREMENTAL -u CARGO_PROFILE_RELEASE_OPT_LEVEL -u CARGO_PROFILE_RELEASE_DEBUG -u CARGO_PROFILE_RELEASE_LTO -u CARGO_PROFILE_RELEASE_CODEGEN_UNITS -u CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS -u CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS -u CARGO_PROFILE_RELEASE_PANIC -u CARGO_PROFILE_RELEASE_INCREMENTAL -u CARGO_PROFILE_RELEASE_RUSTFLAGS -u RUSTC -u RUSTDOC -u RUSTDOCFLAGS -u CARGO_HOME -u RUSTUP_HOME -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONOPTIMIZE -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE -u UV_BUILD_CONSTRAINT -u UV_CACHE_DIR -u UV_CONFIG_FILE -u UV_CONSTRAINT -u UV_DEFAULT_INDEX -u UV_EXCLUDE_NEWER -u UV_EXTRA_INDEX_URL -u UV_FIND_LINKS -u UV_FORK_STRATEGY -u UV_INDEX -u UV_INDEX_STRATEGY -u UV_INDEX_URL -u UV_LINK_MODE -u UV_MANAGED_PYTHON -u UV_NO_BINARY -u UV_NO_BINARY_PACKAGE -u UV_NO_BUILD -u UV_NO_BUILD_ISOLATION -u UV_NO_BUILD_PACKAGE -u UV_NO_CACHE -u UV_NO_MANAGED_PYTHON -u UV_NO_SOURCES -u UV_NO_SOURCES_PACKAGE -u UV_NO_VERIFY_HASHES -u UV_PRERELEASE -u UV_PROJECT -u UV_PYTHON -u UV_PYTHON_DOWNLOADS -u UV_REQUIRE_HASHES -u UV_RESOLUTION -u UV_SYSTEM_CERTS -u UV_WORKING_DIR -u UV_BREAK_SYSTEM_PACKAGES -u UV_COMPILE_BYTECODE -u UV_ENV_FILE -u UV_EXCLUDE -u UV_FROZEN -u UV_INSECURE_HOST -u UV_ISOLATED -u UV_KEYRING_PROVIDER -u UV_LOCKED -u UV_NO_DEV -u UV_NO_EDITABLE -u UV_NO_ENV_FILE -u UV_NO_GROUP -u UV_NO_INSTALL_LOCAL -u UV_NO_INSTALL_PROJECT -u UV_NO_INSTALL_WORKSPACE -u UV_NO_PROGRESS -u UV_NO_PROJECT -u UV_NO_SYNC -u UV_OFFLINE -u UV_OVERRIDE -u UV_PYTHON_INSTALL_DIR -u UV_SYSTEM_PYTHON -u UV_TORCH_BACKEND -u UV_VENV_CLEAR -u UV_VENV_SEED -u UV_DEV -u UV_NO_DEFAULT_GROUPS -u UV_PYTHON_PREFERENCE -u UV_VENV_RELOCATABLE -u UV_TOOL_DIR \
 		UV_NO_CACHE=1 SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONPYCACHEPREFIX=$(CURDIR)/.pytest_cache/pycache PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen --managed-python --python $(PYTHON_PIN) pytest tests/ --ignore=tests/test_platforms.py -v -rs --tb=short --durations=50 --junitxml=build/coverage/junit-test.xml
+		uv run --frozen --managed-python --python $(PYTHON_PIN) pytest tests/ --ignore=tests/test_platforms.py $(EVERYDAY) -v -rs --tb=short --durations=50 --junitxml=build/coverage/junit-test.xml
 	@$(MAKE) --no-print-directory gen-fixtures-check idempotency-check
+
+test-all:
+	@$(MAKE) --no-print-directory test EVERYDAY=
 
 # Fast edit-test loop: one file or pytest node id.  Only warns about the host
 # deps (nasm, bun, patch, cc/json-c): their tests skip without those binaries,

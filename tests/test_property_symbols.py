@@ -48,9 +48,7 @@ def _proc_dump(draw: st.DrawFn) -> tuple[str, list[str]]:
 
 
 class TestPdbInfoFuzz:
-    @settings(max_examples=300, deadline=None)
-    @given(st.text(max_size=600))
-    def test_parse_procs_arbitrary_text(self, text: str) -> None:  # type: ignore[misc]
+    def _check_parse_procs_arbitrary_text(self, text: str) -> None:  # type: ignore[misc]
         procs = _parse_procs(text)
         assert len(procs) <= 500
         for entry in procs:
@@ -62,13 +60,18 @@ class TestPdbInfoFuzz:
         text, names = dump
         assert [e["name"] for e in _parse_procs(text)] == names
 
-    @settings(max_examples=300, deadline=None)
-    @given(st.text(max_size=600))
-    def test_parse_compile3_arbitrary_text(self, text: str) -> None:  # type: ignore[misc]
+    def _check_parse_compile3_arbitrary_text(self, text: str) -> None:  # type: ignore[misc]
         frontend, backend, flags = _parse_compile3(text)
         assert "\n" not in frontend and "\n" not in backend
         for tok in flags:
             assert tok and "|" not in tok and not any(c.isspace() for c in tok)
+
+    @settings(max_examples=300, deadline=None)
+    @given(st.text(max_size=600))
+    def test_parse_records_from_arbitrary_text(self, text: str) -> None:
+        """Both PDB text parsers over the same drawn text."""
+        self._check_parse_procs_arbitrary_text(text)
+        self._check_parse_compile3_arbitrary_text(text)
 
     @given(
         st.lists(

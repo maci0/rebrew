@@ -9,7 +9,6 @@ and check the changelog for the differences that require a note.
 from __future__ import annotations
 
 import ast
-import gc
 import inspect
 import os
 import re
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from package_scan import package_scan
 
 from tools.public_surface import (
     _parse_cat_file_batch,
@@ -147,23 +147,19 @@ class TestSurfaceGate:
         guide = _python_api_guide()
         assert f"`target_name{signature}`" in guide
 
-    def test_broken_symbols_are_flagged_and_named(self) -> None:
+    def test_broken_symbols_are_flagged_and_named(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
         """A removed or reshaped public name ships as ``**Breaking:**`` and by name.
 
         The consumer-facing half of the contract: a note that does not name the
         symbol cannot be acted on, and an unflagged move fails the import.
         """
-        # Each surface holds every module's AST at once. AST nodes form no
-        # reference cycle, so a cyclic GC pass over them frees nothing.
-        gc.disable()
-        try:
-            old = surface_at_ref(_last_tag(), PKG, cwd=ROOT)
-            if old is None:
-                pytest.skip(f"cannot read {_last_tag()} from this checkout")
-            current = public_surface(PKG)
-        finally:
-            gc.enable()
-        removed, changed, added = diff_surfaces(old, current)
+        tag = _last_tag()
+        scan = package_scan(tmp_path_factory)
+        if scan.tagged_surface is None:
+            pytest.skip(f"cannot read {tag} from this checkout")
+        removed, changed, added = diff_surfaces(scan.tagged_surface, scan.surface)
 
         broken = {
             f"{module}.{name}": module for module, names in removed.items() for name in names
@@ -202,7 +198,7 @@ class TestSurfaceGate:
                 symbol,
                 module,
                 _destination(leaves, symbol),
-                module_emptied=not current.get(module),
+                module_emptied=not scan.surface.get(module),
                 owner_removed=symbol.rpartition(".")[0] in removed_types,
             )
         ]
@@ -954,6 +950,34 @@ class TestSurfaceWork:
         assert "VALUE" not in " ".join(surface["a"]["public"])
         assert "1" in " ".join(surface["a"]["public"])
         assert sorted(parsed) == sorted(str(path) for path in pkg.glob("*.py"))
+
+    def test_scoring_leaves_a_shared_tree_unchanged(self) -> None:
+        text = (
+            "from .b import N\ntype T = list[N]\nLIMITS = (N, 2)\n"
+            "def public(n: int = N) -> N: ...\n"
+            "class Box(Base[N]):\n    size: int = -N\n    def get(self, n=N): ...\n"
+        )
+        tree = ast.parse(text)
+        before = ast.dump(tree)
+
+        def _score(value: int) -> dict[str, tuple[str, ...]]:
+            source = {Path("pkg/a.py"): text, Path("pkg/b.py"): f"N = {value}\n"}
+            return public_surface(
+                Path("pkg"),
+                source=source,
+                parse=lambda body, path: tree if path.name == "a.py" else ast.parse(body),
+            )["a"]
+
+        first = _score(1)
+        assert ast.dump(tree) == before
+        assert (
+            first
+            == public_surface(
+                Path("pkg"), source={Path("pkg/a.py"): text, Path("pkg/b.py"): "N = 1\n"}
+            )["a"]
+        )
+        assert first["public"] == ("def public", "n: int=1", "-> 1")
+        assert _score(2)["public"] == ("def public", "n: int=2", "-> 2")
 
     def test_substitution_ignores_function_body_size(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A longer function body adds no constant-name visits.

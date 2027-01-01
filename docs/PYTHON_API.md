@@ -1,6 +1,6 @@
 # Rebrew Python API
 
-Install as a dependency (`uv add git+https://github.com/maci0/rebrew.git@v6.195.0` or
+Install as a dependency (`uv add git+https://github.com/maci0/rebrew.git@v6.196.0` or
 `pip install` from the same URL). Pin the tag: an unpinned git URL resolves the moving default branch. Import from the owning submodule.
 Selected entry points, including `load_config`, also load on first use from `rebrew`.
 
@@ -55,8 +55,8 @@ a `CompareResult`. Read `matched`, `status` (`CompareStatus`), `delta`,
 Import remote compilation from `rebrew.compiler.recompile_client`, registry
 and plugin APIs from `rebrew.registry` and `rebrew.app.plugin`, workspace
 helpers from `rebrew.workspace`, and GA matching from `rebrew.matcher`.
-For component declarations, scoped contexts, and teardown, see the [Cordis guide](CORDIS.md).
-The [tutorial](CORDIS_TUTORIAL.md) exercises provider replacement with the public API.
+For component declarations, scoped contexts, and teardown, see the [Cordis guide](contributing/CORDIS.md).
+The [tutorial](contributing/CORDIS_TUTORIAL.md) exercises provider replacement with the public API.
 
 ## Errors and retry decisions
 

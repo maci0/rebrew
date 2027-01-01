@@ -2195,6 +2195,19 @@ def _save_report(
         )
 
     sizes_fixed = 0
+    if fix_sizes:
+        from rebrew.metadata.functions import clear_answered_missing_sizes
+
+        # Library declarations are never compared, so no verdict replaces theirs.
+        preview = dry_run or no_promote
+        cleared = clear_answered_missing_sizes(
+            cfg.metadata_dir, target_module(cfg), dry_run=preview
+        )
+        if cleared:
+            console.print(
+                f"{'Would remove' if preview else 'Removed'} the status MISSING_SIZE of "
+                f"{counted(cleared, 'row')} with a recorded size"
+            )
     if fix_sizes and not (size_divergences or missing_sizes) and not json_output:
         console.print("No SIZE to fix: each recorded size is the one read from the binary.")
     if fix_sizes and (size_divergences or missing_sizes):

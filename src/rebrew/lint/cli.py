@@ -35,7 +35,8 @@ app = typer.Typer(
         "  W031  Metadata schema or provenance problem\n\n"
         "  W033  Scaffold drift\n\n"
         "  W034  File identity drift\n\n"
-        "  W035  Module drift"
+        "  W035  Module drift\n\n"
+        "  W039  MISSING_SIZE status on a row with a size"
     ),
 )
 

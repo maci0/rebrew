@@ -2,8 +2,8 @@
 
 Rebrew profiles and codegen probes for the decomp.me fleet, captured from the
 decompme GitHub org on 2026-08-24 and probed in rounds 26 and 27. Supports
-[codegen/RULES.md](codegen/RULES.md) (J2, A2) and the per-version files.
-Profile names follow the current [toolchain registry](TOOLCHAIN.md).
+[codegen/RULES.md](../codegen/RULES.md) (J2, A2) and the per-version files.
+Profile names follow the current [toolchain registry](../TOOLCHAIN.md).
 
 ## 1. Where the definitions live
 
@@ -101,11 +101,11 @@ the Processor Pack was Microsoft's free VC 6.0 add-on. Rebrew ships it as
 `archaic-msvc/msvc600_sp5_vcpp`. The pack replaces the code generator
 (`c2.dll` 13.00.9044.0), adds MASM 6.15 (`ml.exe`), and installs
 MMX/SSE/SSE2 intrinsic headers. See
-[TOOLCHAIN.md](TOOLCHAIN.md) ("VC6 + Processor Pack (msvc-6.0-sp5-pp)").
+[TOOLCHAIN.md](../TOOLCHAIN.md) ("VC6 + Processor Pack (msvc-6.0-sp5-pp)").
 
 `cl.exe` stays 12.00.8804. `/O2` and `/O2 /G6` codegen matches stock SP5
 byte for byte on the probe shapes, so the pack adds no corpus rows (rule J2,
-[msvc-6.md](codegen/msvc/msvc-6.md)). `/arch:SSE` and `/G7` fail with D4002;
+[msvc-6.md](../codegen/msvc/msvc-6.md)). `/arch:SSE` and `/G7` fail with D4002;
 `/G5`, `/G6`, `/QIfist` are accepted. SSE/SSE2 code comes from the pack's
 intrinsics or from `.asm` via the shipped MASM. The `13.10.xxxx` compiler line
 is VC 7.1, not this pack; SP6 removes the pack.
@@ -120,7 +120,7 @@ A patched snapshot of VC 8.0 (VS2005, cl 14.00.50727) from `widberg/msvc8.0`:
 differ.
 
 Probed codegen is ordinary VC 8 (FP reload dance `d9 5c 24 04 …`, `add eax,1`
-for increment): no new corpus rows against rebrew's 8.0 RTM/SP1 ([msvc-8.md](codegen/msvc/msvc-8.md), rule J2). Rebrew's
+for increment): no new corpus rows against rebrew's 8.0 RTM/SP1 ([msvc-8.md](../codegen/msvc/msvc-8.md), rule J2). Rebrew's
 `msvc-8.0-portable` image uses the same patched commit.
 
 ### Commercial Watcom 10.x / 11.0
@@ -128,7 +128,7 @@ for increment): no new corpus rows against rebrew's 8.0 RTM/SP1 ([msvc-8.md](cod
 Rebrew lists each commercial version above plus a `-cxx` variant. The probes
 ran the decomp.me tarballs under wibo (decomp.me's runner) and folded 35 rows
 into the corpus under `watcom/<ver>` at `-otexan`
-([open-watcom.md](codegen/watcom/open-watcom.md), rule A2):
+([open-watcom.md](../codegen/watcom/open-watcom.md), rule A2):
 
 - `wcc386` lacks the `__fastcall` keyword (an Open Watcom keyword). The
   4-register convention is `#pragma aux parm [eax] [edx] [ebx] [ecx]`; the

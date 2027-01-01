@@ -18,7 +18,7 @@ Windows AMD64 needs CPython 3.15+. Install a release wheel (README) or a
 pinned source install in PowerShell:
 
 ```powershell
-uv tool install --python 3.15 git+https://github.com/maci0/rebrew.git@v6.195.0
+uv tool install --python 3.15 git+https://github.com/maci0/rebrew.git@v6.196.0
 rebrew --version
 ```
 
@@ -144,4 +144,4 @@ rebrew verify
 `verify` checks eligible source bindings and separately reports the discovery
 inventory's function count. `--no-cache` bypasses saved verdicts but allows
 compiled-object reuse. `--compare` checks for regressions against the saved
-baseline. See [CI examples](CI.md#project--workspace-ci).
+baseline. See [CI examples](contributing/CI.md#project--workspace-ci).

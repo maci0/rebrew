@@ -11,6 +11,7 @@ slot/name pair.
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ _PE_SEED = (_FIXTURES / "mini_pe.exe").read_bytes()
 _NE_SEED = (_FIXTURES / "mini_ne.exe").read_bytes()
 
 
+@functools.cache
 def _mutated_image(seed: bytes) -> st.SearchStrategy[bytes]:
     result: st.SearchStrategy[bytes] = mutated_strategy([seed], 0x600)()
     return result

@@ -911,6 +911,6 @@ def test_named_types_of_a_var_less_access_come_in_one_order_in_every_process() -
         "from rebrew.c_syntax.struct_recover import parse_decomp_for_structs\n"
         "print(list(parse_decomp_for_structs(sys.stdin.read()).named))\n"
     )
-    outputs = outputs_under_hash_seeds(script, text)
+    outputs = outputs_under_hash_seeds(script, text, ["rebrew.c_syntax.struct_recover"])
     assert outputs[0] == repr(sorted(types)) + "\n"
     assert set(outputs) == {outputs[0]}

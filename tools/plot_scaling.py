@@ -1,6 +1,6 @@
 """Render scaling measurements and folded CPU profiles as standalone HTML.
 
-python tools/plot_scaling.py docs/PERFORMANCE_SCALING.json output.html
+python tools/plot_scaling.py docs/performance/SCALING.json output.html
 """
 
 import sys

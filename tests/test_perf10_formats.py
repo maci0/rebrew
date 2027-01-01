@@ -8,6 +8,7 @@ import sys
 lazy from pathlib import Path
 
 import pytest
+from bench_util import reuse_git_provenance
 from perf10_util import compare_baseline
 
 from rebrew.formats.archives import parse_archive
@@ -27,6 +28,7 @@ def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
     monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
     monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+    reuse_git_provenance(monkeypatch)
 
 
 def test_digest_keys_match_workload_names() -> None:

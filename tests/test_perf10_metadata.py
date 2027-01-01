@@ -7,6 +7,7 @@ from typing import Any, override
 lazy from pathlib import Path
 
 import pytest
+from bench_util import reuse_git_provenance
 from perf10_util import compare_baseline
 
 from rebrew.metadata import bindings
@@ -28,6 +29,7 @@ def _pin_fixed_hash_seed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bench, "HASH_RANDOMIZATION", False)
     monkeypatch.setattr("tools.bench_hotpaths.HASH_SEED", "0")
     monkeypatch.setattr("tools.bench_hotpaths.HASH_RANDOMIZATION", False)
+    reuse_git_provenance(monkeypatch)
 
 
 def test_digest_keys_match_benches() -> None:
@@ -537,11 +539,15 @@ class TestBenchmarkWorkloads:
             assert len(row["cpu_samples"]) == len(row["wall_samples"]) == 3
             assert row["cache_state"] and row["dimensions"]
 
-    def test_binding_reset_clears_data_index(self, tmp_path: Path) -> None:
+    def test_binding_reset_clears_data_index(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         # cache_state claims each sample rebuilds both file indexes; without
         # the data-index clear later samples timed warm hits.
         import rebrew.metadata.data as data_mod
 
+        monkeypatch.setattr(bench, "SAMPLES", 3)
+        monkeypatch.setattr(bench, "BIND_SOURCES", 12)
         fixture, _sources = bench.build_binding_fixture(tmp_path)
         data_mod.data_file_index(tmp_path)
         assert data_mod._DATA_FILE_INDEX, "data index must be warm before the reset"

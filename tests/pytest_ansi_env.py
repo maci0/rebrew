@@ -5,15 +5,15 @@ bare ``uv run --frozen pytest`` (documented in AGENTS.md) cannot fail when
 ``FORCE_COLOR`` / ``GITHUB_ACTIONS`` make typer/Rich split option names and
 version digits across escape sequences.
 
-The plugin defaults full-suite pytest runs to xdist with work stealing and
-two workers more than the usable CPUs. In a 32-worker comparison at equal CPU
-time, the load scheduler left workers idle near the end and took 106 seconds
-versus 59 with work stealing. The two extra workers fill the time tests spend
-waiting on children, sockets and timers.
+The plugin defaults full-suite pytest runs to two workers more than the usable
+CPUs; the extra ones fill the time tests spend waiting on children, sockets and
+timers. On Linux :mod:`fork_workers` forks them after one collection. Elsewhere
+xdist starts them with work stealing, and each collects the suite itself.
 ``python -m slipcover`` sets ``SLIPCOVER_ENABLED``, which suppresses worker
 injection. ``make coverage`` runs serial pytest within each shard.
 
-After collection every process moves the collected graph (modules, test
+The cyclic GC is off during collection, where its passes took a third of the
+time. After collection every process moves the collected graph (modules, test
 items, fixtures) to the permanent GC generation and raises the young
 threshold, as the ``rebrew`` CLI does at startup: cyclic collections during
 the tests rescanned that graph. Objects the tests allocate stay collectable.
@@ -53,21 +53,30 @@ image-tag record, exported images, its temp dirs, Wine prefixes and the PE layou
 cache there: a test that faked an image digest read the id a real compile had
 recorded in the developer's cache (and recorded its fake id there). A test that
 needs another cache home sets ``XDG_CACHE_HOME`` itself.
+
+pytest attaches its log handlers to every non-propagating logger, and looked for
+those among all registered loggers (some 2,000 once angr is loaded) six times per
+test, a fifth of an empty test's CPU time. ``Logger.propagate`` is a property here
+that keeps the set of them.
 """
 
 from __future__ import annotations
 
 import gc
+import itertools
 import logging
 import os
 import tempfile
 import threading
-import uuid
+import weakref
 from pathlib import Path
 from typing import Any, cast
 lazy import time
 lazy from collections.abc import Callable, Iterator
 
+import _pytest.fixtures
+import _pytest.logging
+import fork_workers
 import pytest
 
 # Applied at plugin import: before CliRunner tests invoke typer/Rich.
@@ -105,6 +114,65 @@ _SERIAL_FLAGS = frozenset({"--collect-only", "--collectonly", "--co", "--pdb", "
 _GC_YOUNG_THRESHOLD = 20_000
 
 
+#: Loggers whose ``propagate`` is false, registered with the manager or not.
+_quiet_loggers: weakref.WeakSet[logging.Logger] = weakref.WeakSet()
+
+
+def _get_propagate(logger: logging.Logger) -> Any:
+    return logger.__dict__["propagate"]
+
+
+def _set_propagate(logger: logging.Logger, value: Any) -> None:
+    logger.__dict__["propagate"] = value
+    if not value:
+        _quiet_loggers.add(logger)
+    else:
+        _quiet_loggers.discard(logger)
+
+
+def _attach_log_handler(self: Any) -> Any:
+    """``catching_logs.__enter__`` without the walk over every registered logger."""
+    root = logging.getLogger()
+    if self.level is not None:
+        self.handler.setLevel(self.level)
+    root.addHandler(self.handler)
+    self.attached_loggers.append(root)
+    registered = root.manager.loggerDict
+    for logger in list(_quiet_loggers):
+        if registered.get(logger.name) is logger:
+            logger.addHandler(self.handler)
+            self.attached_loggers.append(logger)
+    if self.level is not None:
+        self.orig_level = root.level
+        root.setLevel(min(self.orig_level, self.level))
+    return self.handler
+
+
+def _track_quiet_loggers() -> None:
+    _quiet_loggers.update(
+        logger
+        for logger in logging.root.manager.loggerDict.values()
+        if isinstance(logger, logging.Logger) and not logger.propagate
+    )
+    cast("Any", logging.Logger).propagate = property(_get_propagate, _set_propagate)
+    cast("Any", _pytest.logging.catching_logs).__enter__ = _attach_log_handler
+
+
+_track_quiet_loggers()
+
+_fixture_argnames = _pytest.fixtures.getfuncargnames
+
+
+def _argnames_unless_request(function: Any, name: str = "", cls: type | None = None) -> Any:
+    """Skip ``inspect.signature`` for the ``request`` fixture, which pytest defines anew per test."""
+    if name == "request" and not function.__code__.co_argcount:
+        return ()
+    return _fixture_argnames(function, name=name, cls=cls)
+
+
+cast("Any", _pytest.fixtures).getfuncargnames = _argnames_unless_request
+
+
 _REAL_FSYNC = os.fsync
 
 
@@ -138,8 +206,16 @@ def pytest_configure(config: Any) -> None:
     os.environ["COLUMNS"] = "200"
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session: pytest.Session) -> None:
+    """Pause the collector: nearly all collection allocates stays alive, so its passes only rescan."""
+    del session
+    gc.disable()
+
+
 def pytest_collection_finish() -> None:
     """Freeze the collected graph out of cyclic GC passes; see the module docstring."""
+    gc.enable()
     gc.freeze()
     gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
 
@@ -151,25 +227,24 @@ def pytest_unconfigure() -> None:
     functions stayed alive and nanobind printed a "leaked" report after every run.
     """
     os.fsync = _REAL_FSYNC
+    gc.enable()
     gc.unfreeze()
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _stamp_junit_build_mode(request: pytest.FixtureRequest) -> None:
+def pytest_sessionstart(session: pytest.Session) -> None:
     """Stamp this process's junit record with its build mode.
 
     ``make test``'s ``junit-test.xml`` and the coverage shards'
     ``junit-<n>.xml`` feed ``coverage_shards.recorded_weights`` in a
     later (standard-mode) process, where unstamped or ``-O`` times must
-    not balance shards. A session fixture runs after every plugin's
-    ``pytest_configure`` has created the junitxml sink (an ``addopts``
-    plugin's own configure runs before junitxml's), and the sink is the
-    same one junitxml's ``record_testsuite_property`` fixture wraps.
-    See :data:`tools.coverage_shards.TIMING_BUILD_MODE`.
+    not balance shards. The session starts after every plugin's
+    ``pytest_configure`` has created the junitxml sink, and only the process
+    that writes the record has one. See
+    :data:`tools.coverage_shards.TIMING_BUILD_MODE`.
     """
-    junitxml = request.config.pluginmanager.getplugin("junitxml")
+    junitxml = session.config.pluginmanager.getplugin("junitxml")
     xml_key = getattr(junitxml, "xml_key", None) if junitxml is not None else None
-    xml = request.config.stash.get(xml_key, None) if xml_key is not None else None
+    xml = session.config.stash.get(xml_key, None) if xml_key is not None else None
     if xml is not None:
         import sys
 
@@ -197,18 +272,27 @@ def docker_project(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         yield root
 
 
+_cache_home_numbers = itertools.count()
+
+
 @pytest.fixture(autouse=True)
 def _isolated_cache_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """A private per-test cache path; see the module docstring.
 
-    A private ``MonkeyPatch``: requesting the shared ``monkeypatch`` fixture here
-    made it outlive a test's own teardown, which then refreshed the toolchain
-    registry with that test's overlay variable still set.
+    Not through the shared ``monkeypatch``: requesting it here made it outlive a
+    test's own teardown, which then refreshed the toolchain registry with that
+    test's overlay variable still set.
     """
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("XDG_CACHE_HOME", str(tmp_path_factory.getbasetemp() / uuid.uuid4().hex))
-        patch.delenv("LOCALAPPDATA", raising=False)
-        yield
+    before = {name: os.environ.get(name) for name in ("XDG_CACHE_HOME", "LOCALAPPDATA")}
+    base = tmp_path_factory.getbasetemp()
+    os.environ["XDG_CACHE_HOME"] = f"{base}{os.sep}cache-home-{next(_cache_home_numbers)}"
+    os.environ.pop("LOCALAPPDATA", None)
+    yield
+    for name, value in before.items():
+        if value is not None:
+            os.environ[name] = value
+        else:
+            os.environ.pop(name, None)
 
 
 def _forget_decompiler_states() -> None:
@@ -488,7 +572,9 @@ _GATED_FILES: dict[str, frozenset[str]] = {
 def _explicit_workers(args: list[str]) -> bool:
     """True when the caller already chose a worker count or turned xdist off."""
     for index, arg in enumerate(args):
-        if arg in {"-n", "--numprocesses"} or arg.startswith("--numprocesses="):
+        if arg in {"-n", "--numprocesses", "--fork-workers"} or arg.startswith(
+            ("--numprocesses=", "--fork-workers=")
+        ):
             return True
         if arg.startswith("-n") and not arg.startswith("--"):
             rest = arg[2:]
@@ -527,10 +613,10 @@ def _cpu_count() -> int:
 
 
 def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str]) -> None:
-    """Inject ``-n <CPUs + 2> --dist worksteal`` for the full suite once xdist has registered ``-n``.
+    """Inject ``--fork-workers <CPUs + 2>``, or xdist's ``-n`` where forking is unsafe.
 
-    Require the xdist plugin and either no positional paths or paths that
-    normalize to ``tests``. Selection by ``-k`` or ``-m`` can still qualify.
+    Require either no positional paths or paths that normalize to ``tests``,
+    and the xdist plugin where it is the one that runs the workers. Selection by ``-k`` or ``-m`` can still qualify.
     Skip workers, SlipCover runs, explicit worker options or xdist disablement,
     and invocations with ``--collect-only``, ``--pdb`` or ``--trace``.
     A full-suite run that stays serial for a machine reason (no xdist, or
@@ -546,7 +632,8 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
         return
     if not _full_suite(early_config):
         return
-    if not early_config.pluginmanager.has_plugin("xdist"):
+    fork = fork_workers.supported()
+    if not fork and not early_config.pluginmanager.has_plugin("xdist"):
         print(
             "SKIPPED-xdist: xdist not available; full suite runs serially"
             " (install the dev group for the parallel run)"
@@ -565,6 +652,9 @@ def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str
     # four workers took 620 s and six no less. Only two extra, not a multiple:
     # each worker collects the whole suite (~25 CPU-s), which a 32-CPU run
     # would pay 32 more times for workers it cannot keep busy.
+    if fork:
+        args[:0] = ["--fork-workers", str((cpus or 2) + _EXTRA_WORKERS)]
+        return
     workers = str(cpus + _EXTRA_WORKERS) if cpus else "auto"
     # Leading, so a --dist the caller passes still wins.
     args[:0] = ["-n", workers, "--dist", "worksteal"]

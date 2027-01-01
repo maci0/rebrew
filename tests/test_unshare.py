@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import json
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import tarfile
 from dataclasses import asdict, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Self
 
 import pytest
@@ -53,7 +55,7 @@ def _fake_execution(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[dic
     calls: list[dict[str, Any]] = []
 
     def command(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        profile = json.loads(Path(args[1]).read_text(encoding="utf-8"))
+        profile = json.loads(Path(args[-1]).read_text(encoding="utf-8"))
         calls.append(profile)
         return subprocess.CompletedProcess(args, 0, "compiled", "")
 
@@ -1392,6 +1394,146 @@ class TestUnshareCMakePaths:
         assert result.returncode == 0, result.stderr
         assert (build / "output").read_text() == "CMAKE"
 
+    def test_native_staged_project(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory,
+    ) -> None:
+        """A private directory appears at a guest path the host does not have."""
+        rootfs = _native_rootfs(tmp_path_factory, tmp_path)
+        monkeypatch.setenv(
+            "XDG_CACHE_HOME", str(_native_cache(tmp_path_factory, tmp_path / "cache"))
+        )
+        monkeypatch.setattr(unshare, "_image", lambda *_: (rootfs, _info()))
+        staged = tmp_path / "staged"
+        staged.mkdir(mode=0o700)
+        (staged / "build").mkdir()
+        (staged / "input.c").write_text("input")
+        guest = PurePosixPath("/rebrew-client/project")
+        try:
+            result = unshare.run_unshare(
+                _IMAGE_ID,
+                ["cmake", f"{guest}/build", f"{guest}/input.c"],
+                entrypoint=None,
+                workdir=staged,
+                mounts=[],
+                env={},
+                timeout=_NATIVE_RUN_TIMEOUT,
+                project_cwd=Path(guest / "build"),
+                guest_root=guest,
+            )
+        except unshare.UnshareError as exc:
+            if any(
+                text in str(exc)
+                for text in (
+                    "Operation not permitted",
+                    "Function not implemented",
+                    "Permission denied",
+                )
+            ):
+                pytest.skip(f"host disables rootless namespace/overlay support: {exc}")
+            raise
+        assert result.returncode == 0, result.stderr
+        assert (staged / "build/output").read_text() == "CMAKE"
+        assert not os.path.lexists("/rebrew-client")
+
+    @pytest.mark.parametrize(
+        ("flags", "destination", "mode", "link", "message"),
+        [
+            ([], "/client/p", 0o700, False, "project mount must retain its host path"),
+            (["--staged-project"], "/client/p", 0o755, False, "requires a private directory"),
+            (["--staged-project"], "/client/p", 0o700, True, "requires a private directory"),
+            (["--staged-project"], "/work", 0o700, False, "staged project destination"),
+            (["--staged-project"], "/tmp", 0o700, False, "overlaps runtime mount"),
+            (["--staged-project"], "/dev/p", 0o700, False, "overlaps runtime mount"),
+            (["--staged-project"], "/client/../p", 0o700, False, "parent traversal"),
+        ],
+    )
+    def test_native_staged_project_admission(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory,
+        flags: list[str],
+        destination: str,
+        mode: int,
+        link: bool,
+        message: str,
+    ) -> None:
+        monkeypatch.setenv(
+            "XDG_CACHE_HOME", str(_native_cache(tmp_path_factory, tmp_path / "cache"))
+        )
+        helper = unshare.prepare_backend()
+        source = tmp_path / "staged"
+        source.mkdir()
+        source.chmod(mode)
+        if link:
+            (tmp_path / "link").symlink_to(source)
+            source = tmp_path / "link"
+        profile = unshare._profile(tmp_path, _info(), tmp_path, [], None, tmp_path, [], {})
+        profile["mounts"][5]["destination"] = destination
+        profile["mounts"][5]["source"] = str(source)
+        path = tmp_path / "profile.json"
+        path.write_text(json.dumps(profile))
+        result = subprocess.run([str(helper), *flags, str(path)], capture_output=True, text=True)
+        assert result.returncode == 125
+        assert message in result.stderr
+
+    def test_native_staged_project_is_never_served(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        tmp_path_factory: pytest.TempPathFactory,
+    ) -> None:
+        monkeypatch.setenv(
+            "XDG_CACHE_HOME", str(_native_cache(tmp_path_factory, tmp_path / "cache"))
+        )
+        helper = unshare.prepare_backend()
+        ours, theirs = socket.socketpair()
+        with ours, theirs:
+            fd = theirs.fileno()
+            result = subprocess.run(
+                [str(helper), "--serve", str(fd), "--staged-project", "profile.json"],
+                capture_output=True,
+                text=True,
+                pass_fds=(fd,),
+            )
+        assert result.returncode == 125
+        assert result.stderr.startswith("usage:")
+
+    def test_staged_project_uses_guest_paths_and_a_fresh_sandbox(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        calls = _fake_execution(monkeypatch, tmp_path)
+        monkeypatch.setattr(
+            unshare, "_try_run_in_warm_pool", lambda *_a, **_k: pytest.fail("used a warm sandbox")
+        )
+        run = functools.partial(
+            unshare.run_unshare,
+            _IMAGE_ID,
+            [],
+            entrypoint=None,
+            workdir=tmp_path,
+            mounts=[],
+            env={},
+            timeout=5,
+            guest_root=PurePosixPath("/client/p"),
+        )
+        token = unshare._WARM_SESSION_POOL.set(object())  # ty: ignore[invalid-argument-type]
+        try:
+            run(project_cwd=Path("/client/p/build"))
+        finally:
+            unshare._WARM_SESSION_POOL.reset(token)
+        assert calls[0]["process"]["cwd"] == "/client/p/build"
+        assert calls[0]["mounts"][5]["destination"] == "/client/p"
+        assert calls[0]["mounts"][5]["source"] == str(tmp_path)
+        for cwd in (None, Path("/client/other")):
+            with pytest.raises(unshare.UnshareError, match="inside its guest root"):
+                run(project_cwd=cwd)
+        with pytest.raises(unshare.UnshareError, match="warm session"):
+            run(project_cwd=Path("/client/p"), session=["/bin/true"])
+
 
 _SESSION = ["/bin/probe", "session"]
 
@@ -2075,7 +2217,7 @@ def test_wineprefix_seed_uses_native_runner_and_waits(
     calls = []
 
     def command(args, **kwargs):
-        profile = json.loads(Path(args[1]).read_text(encoding="utf-8"))
+        profile = json.loads(Path(args[-1]).read_text(encoding="utf-8"))
         calls.append(profile)
         assert profile["process"]["args"] == [
             "/bin/sh",
@@ -2323,7 +2465,7 @@ class TestServeSessionsChildGroupCleanup:
 
 class TestServeSessionsAcceptThread:
     def test_command_failure_joins_accept_thread_and_closes_pool(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         """A child that cannot start must not leave the accept thread running."""
         import threading
@@ -2353,6 +2495,8 @@ class TestServeSessionsAcceptThread:
             unshare.serve_sessions([str(Path("no-such-command"))], workers=1)
         assert joined, "accept thread was never joined"
         assert closed == [True]
+        # The shutdown ends the accept loop; it used to retry until the join timed out.
+        assert "accept failed" not in caplog.text
 
     def test_failed_accept_start_still_closes_pool_and_tempdir(
         self, monkeypatch: pytest.MonkeyPatch

@@ -719,11 +719,13 @@ class TestReportPayloadShape:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Index pages beyond _TABLE_PAGE_SIZE spill to index-pN.html for first paint."""
+        import rebrew.coverage.report as report_mod
         from rebrew.config import load_config
-        from rebrew.coverage.report import _TABLE_PAGE_SIZE, generate_report
+        from rebrew.coverage.report import generate_report
 
+        monkeypatch.setattr(report_mod, "_TABLE_PAGE_SIZE", 20)
         _write_project(tmp_path, pe_bytes=make_pe(b"\x90" * 32))
-        _write_paginated_extras(tmp_path, _TABLE_PAGE_SIZE)
+        _write_paginated_extras(tmp_path, 20)
         monkeypatch.chdir(tmp_path)
         site = tmp_path / "site"
         cfg = load_config(tmp_path)
@@ -734,8 +736,8 @@ class TestReportPayloadShape:
         page2 = (site / "index-p2.html").read_text(encoding="utf-8")
         # The pager names this page's addresses so the reader can pick the
         # page containing a VA without opening every file.
-        assert "<p>1 to 250 of 252 functions, <span>0x10001000 to 0x10003f70</span></p>" in index
-        assert "<p>251 to 252 of 252 functions, <span>0x10003f80 to 0x10003f90</span></p>" in page2
+        assert "<p>1 to 20 of 22 functions, <span>0x10001000 to 0x10003110</span></p>" in index
+        assert "<p>21 to 22 of 22 functions, <span>0x10003120 to 0x10003130</span></p>" in page2
         assert "Next" in index
         assert "Previous" in page2
         assert "<div class='pager' aria-label='Table pages' role='group'>" in index
@@ -743,9 +745,9 @@ class TestReportPayloadShape:
         assert "aria-label='Previous page of functions'" in page2
         assert "index-p2.html" in result["pages"]
         # Page 1 must not embed every row (first-paint budget).
-        assert index.count("<tr>") < _TABLE_PAGE_SIZE + 5
+        assert index.count("<tr>") < 20 + 5
         assert "extra_0" in index
-        assert "extra_249" in page2
+        assert "extra_19" in page2
         # The pager repeats below the table so a reader at the bottom can move on.
         assert index.count("aria-label='Next page of functions'") == 2
         assert "aria-label='Table pages, bottom'" in index
@@ -760,8 +762,8 @@ class TestReportPayloadShape:
         assert page2.count("class='legend'") == 1
         assert "Not implemented yet." in page2
         # Both pages open with the count; the map and its counts are on page 1.
-        assert "<h2>252 functions</h2>" in index
-        assert "<h2>252 functions</h2>" in page2
+        assert "<h2>22 functions</h2>" in index
+        assert "<h2>22 functions</h2>" in page2
         assert "class='map'" in index
         assert "class='map'" not in page2
         assert "<title>Functions, page 2 of 2 | server</title>" in page2
@@ -1968,11 +1970,13 @@ class TestGeneratedMarkup:
         from html_validate import assert_valid
 
         from rebrew.config import load_config
-        from rebrew.coverage.report import _TABLE_PAGE_SIZE, _graph_body, _page, generate_report
+        from rebrew.coverage.report import _graph_body, _page, generate_report
 
+        # Every page beyond the first of a table has the same markup branches.
+        monkeypatch.setattr("rebrew.coverage.report._TABLE_PAGE_SIZE", 20)
         code = b"\x90" * 16 + b"REBREW-LONG-STRING-" + b"S" * 90 + b"\x00" * 8
         _write_project(tmp_path, pe_bytes=make_pe(code, imports=[("KERNEL32.dll", ["HeapCreate"])]))
-        _write_paginated_extras(tmp_path, _TABLE_PAGE_SIZE)
+        _write_paginated_extras(tmp_path, 20)
         monkeypatch.chdir(tmp_path)
         site = tmp_path / "site"
         generate_report(load_config(tmp_path), site)
@@ -1980,9 +1984,9 @@ class TestGeneratedMarkup:
         # Both call-graph shapes: the inline page, and the one that links the
         # source in callgraph.mmd and shows part of the functions.
         nodes: Any = {
-            f"a{i}": {"symbol": f"a{i}", "status": "STUB", "va": 0x1000 + i} for i in range(4000)
+            f"a{i}": {"symbol": f"a{i}", "status": "STUB", "va": 0x1000 + i} for i in range(1200)
         }
-        edges = [(f"a{i}", f"a{(i * 7) % 90}") for i in range(4000)]
+        edges = [(f"a{i}", f"a{(i * 7) % 90}") for i in range(1200)]
         mermaid = "graph TD\n" + "".join(f"  {a}-->{b}\n" for a, b in edges)
         (site / "graph-spilled.html").write_text(
             _page(
@@ -2009,7 +2013,7 @@ class TestGeneratedMarkup:
         assert "<thead>" in (site / "imports.html").read_text(encoding="utf-8")
         assert "aria-label='Next page of functions'" in index
         spilled = (site / "graph-spilled.html").read_text(encoding="utf-8")
-        assert "<h2>4,000 call edges between 4,000 functions</h2>" in spilled
+        assert "<h2>1,200 call edges between 1,200 functions</h2>" in spilled
         assert " more<span class='visually-hidden'> calling</span></span></summary>" in spilled
         (site / "strings-disclosure.html").write_text(_strings_page(), encoding="utf-8")
         assert_valid([*pages, site / "strings-disclosure.html"])

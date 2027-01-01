@@ -85,9 +85,7 @@ def _mz_file(draw: st.DrawFn) -> bytes:
     return bytes(header) + body
 
 
-@settings(max_examples=300, deadline=None)
-@given(_mz_file())
-def test_parse_mz_header_invariants(mz_dir: Path, blob: bytes) -> None:  # type: ignore[misc]
+def _check_parse_mz_header_invariants(mz_dir: Path, blob: bytes) -> None:  # type: ignore[misc]
     """Fuzz: a link-shaped MZ header.  Either the parser refuses with
     ``ValueError``, or every field is in range: the code region is
     non-negative, ends inside the file, and the entry lands in real-mode
@@ -106,9 +104,7 @@ def test_parse_mz_header_invariants(mz_dir: Path, blob: bytes) -> None:  # type:
     assert header["va_base"] == 0
 
 
-@settings(max_examples=200, deadline=None)
-@given(_mz_file())
-def test_mz_section_round_trips_header_geometry(mz_dir: Path, blob: bytes) -> None:  # type: ignore[misc]
+def _check_mz_section_round_trips_header_geometry(mz_dir: Path, blob: bytes) -> None:  # type: ignore[misc]
     """Pair assertion across the header-to-image boundary: the pseudo
     ``.text`` section the loader builds must describe the same code region the
     header parser reported, and the bytes it holds are the file's bytes at
@@ -138,9 +134,7 @@ def test_mz_section_round_trips_header_geometry(mz_dir: Path, blob: bytes) -> No
         assert extract_bytes_at_va(info, 0, probe_len, trim_padding=False) == probe
 
 
-@settings(max_examples=200, deadline=None)
-@given(_mz_file())
-def test_mz_code_spans_lie_in_the_load_module(mz_dir: Path, blob: bytes) -> None:  # type: ignore[misc]
+def _check_mz_code_spans_lie_in_the_load_module(mz_dir: Path, blob: bytes) -> None:  # type: ignore[misc]
     """The code spans read from a forged relocation table and CS/SS are
     ordered, disjoint, non-empty and inside the pseudo ``.text`` section."""
     from rebrew.formats.binary_loader import load_binary, mz_code_spans, parse_mz_header
@@ -155,6 +149,15 @@ def test_mz_code_spans_lie_in_the_load_module(mz_dir: Path, blob: bytes) -> None
     for start, end in mz_code_spans(info):
         assert previous < start < end <= info.text_size
         previous = end
+
+
+@settings(max_examples=300, deadline=None)
+@given(_mz_file())
+def test_generated_mz_files(mz_dir: Path, blob: bytes) -> None:
+    """Header, section and code spans of the same drawn file."""
+    _check_parse_mz_header_invariants(mz_dir, blob)
+    _check_mz_section_round_trips_header_geometry(mz_dir, blob)
+    _check_mz_code_spans_lie_in_the_load_module(mz_dir, blob)
 
 
 @settings(max_examples=300, deadline=None)

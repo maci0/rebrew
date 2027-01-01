@@ -3,10 +3,10 @@
 Concepts, contracts, and recipes for writing components, extending CLI
 composition, and managing plugin lifetimes. The [tutorial](CORDIS_TUTORIAL.md)
 covers activation, nested composition, failure recovery, and teardown;
-[ADR 037](adr/037-no-service-withdrawal.md) records the current design, which
-supersedes [ADR 014](adr/014-component-composition.md).
+[ADR 037](../adr/037-no-service-withdrawal.md) records the current design, which
+supersedes [ADR 014](../adr/014-component-composition.md).
 
-[`rebrew.app.plugin`](../src/rebrew/app/plugin.py) is a synchronous Python
+[`rebrew.app.plugin`](../../src/rebrew/app/plugin.py) is a synchronous Python
 composition runtime following
 [A Programming Paradigm for Spatiotemporal Composability](https://arxiv.org/abs/2608.25512).
 It shares DeepSeek Harness's context, dependency, and inverse discipline, with
@@ -86,7 +86,7 @@ enum and no query for waiting registrations.
 
 An active component stays active until its scope closes or its context is
 disposed: no call withdraws a single binding or deactivates a component
-([ADR 037](adr/037-no-service-withdrawal.md)). Closing a scope drops its
+([ADR 037](../adr/037-no-service-withdrawal.md)). Closing a scope drops its
 waiting registrations and reverts its activations, newest first. Disposing the
 context drains every remaining inverse, host and component alike, in reverse
 registration order, so a consumer activated after its provider reverts while
@@ -133,8 +133,8 @@ also lie outside the activation's tracked accumulator.
 
 ## Public runtime API
 
-Implementation: [`app/plugin.py`](../src/rebrew/app/plugin.py). The tutorial
-exercises the public API directly; [`test_plugin.py`](../tests/test_plugin.py)
+Implementation: [`app/plugin.py`](../../src/rebrew/app/plugin.py). The tutorial
+exercises the public API directly; [`test_plugin.py`](../../tests/test_plugin.py)
 covers activation, teardown order, declared provisions, and failure behavior.
 
 | Entry | Result and contract |
@@ -206,7 +206,7 @@ Install the package in Rebrew's Python environment; on the next process start
 its entry point becomes an umbrella-app command. `CliComponent` declares `cli`
 and `console`, publishes no services, and tracks the exact Typer registration
 it adds, so it can unmount without resetting other commands. Registration
-shapes and conflict policy: [CLI plugins](CLI.md#component-registration-plugins);
+shapes and conflict policy: [CLI plugins](../CLI.md#component-registration-plugins);
 internal contributor checklist: [Adding a command](ADDING_A_COMMAND.md).
 
 ### Own a resource
@@ -216,7 +216,7 @@ Create the example directory with `mkdir -p .scratch`.
 After opening a file, creating a temporary directory, or acquiring a handle,
 record its cleanup with `ctx.effect()` before further work. For a temporary
 report directory, save this as `.scratch/rebrew_cordis_resource.py` and, from a
-contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-clean-clone)), run:
+contributor checkout ([setup](../../CONTRIBUTING.md#bootstrap-clean-clone)), run:
 
 ```bash
 uv run --frozen --managed-python --python 3.15.3 python .scratch/rebrew_cordis_resource.py
@@ -256,7 +256,7 @@ finally:
 It passes the assertions and exits silently. The binding is removed before
 the directory's cleanup runs, and consumers drain before either provider
 inverse. A `with` block inside `apply()` would instead end the resource before
-consumers use the service. [`test_cordis_docs.py`](../tests/test_cordis_docs.py)
+consumers use the service. [`test_cordis_docs.py`](../../tests/test_cordis_docs.py)
 runs this recipe and the CLI recipe; verify with
 `make test-one T=tests/test_cordis_docs.py`.
 
@@ -282,7 +282,7 @@ Entry-point registries and `CoeffectScope` have different lifetimes. Registry
 refresh republishes provider tables for future readers; it neither reloads
 Python modules nor remounts the CLI. Snapshot ownership, generation
 consistency, provider removal: [Registry snapshots](DEVELOPMENT.md#registry-snapshots).
-Entry-point catalog: [CLI reference](CLI.md#component-registration-plugins).
+Entry-point catalog: [CLI reference](../CLI.md#component-registration-plugins).
 
 ## Troubleshooting
 
@@ -292,7 +292,7 @@ Entry-point catalog: [CLI reference](CLI.md#component-registration-plugins).
 | Activation reports `did not provide exactly its declared services` | Provide every key in `provides`, and no other, before returning; failure rolls back the partial activation. |
 | `add()` reports a service is already provided | Another provider bound the key first. Close that provider's scope, or declare a different key. |
 | A failed component never retries | Repair the cause and call `add()` again. |
-| A consumer still runs after its provider's scope closed | Scopes never deactivate a component ([ADR 037](adr/037-no-service-withdrawal.md)). Close consumer scopes before provider scopes, or dispose the context. |
+| A consumer still runs after its provider's scope closed | Scopes never deactivate a component ([ADR 037](../adr/037-no-service-withdrawal.md)). Close consumer scopes before provider scopes, or dispose the context. |
 | An installed CLI plugin is missing | Check the package is in Rebrew's environment, its entry-point shape is valid, and its command name does not collide. Restart the process. |
 | Teardown raises several errors | Inspect the exception group's members. Every inverse was attempted; repair the failing ones rather than relying on repeated disposal. |
 
@@ -300,9 +300,9 @@ Entry-point catalog: [CLI reference](CLI.md#component-registration-plugins).
 
 | Paper contract | Implementation and evidence |
 |---|---|
-| Reversible effects and LIFO recovery (Theorem 16) | Context and activation accumulators own inverses and nested scopes. `TestCompositionLifecycle` checks rollback and cleanup in [`test_plugin.py`](../tests/test_plugin.py). `MutationLog` restores immutable source preimages; see [mutation tracking](GA_MUTATIONS.md#revertible-effect-tracking-inverse-machinery). |
+| Reversible effects and LIFO recovery (Theorem 16) | Context and activation accumulators own inverses and nested scopes. `TestCompositionLifecycle` checks rollback and cleanup in [`test_plugin.py`](../../tests/test_plugin.py). `MutationLog` restores immutable source preimages; see [mutation tracking](../GA_MUTATIONS.md#revertible-effect-tracking-inverse-machinery). |
 | Total provision (Definitions 48, 76) | `add()` rejects a declared key that is already bound; activation must provide exactly `provides`. `TestCompositionLifecycle` checks both. Definition 55's declared-access view is not built: `apply()` can resolve any bound key. |
-| Ordering and resolution coherence (Theorems 70, 71) | Teardown is LIFO over one accumulator, so a consumer activated after its provider reverts first, and other scopes see a provider only after its activation succeeds. Tests cover reversed registration order, multiple scopes, and a failed provider. No call withdraws a binding alone and no consumer deactivates, so there is no withdrawal order to keep; closing a provider's scope before a consumer's leaves the consumer active ([ADR 037](adr/037-no-service-withdrawal.md)). |
+| Ordering and resolution coherence (Theorems 70, 71) | Teardown is LIFO over one accumulator, so a consumer activated after its provider reverts first, and other scopes see a provider only after its activation succeeds. Tests cover reversed registration order, multiple scopes, and a failed provider. No call withdraws a binding alone and no consumer deactivates, so there is no withdrawal order to keep; closing a provider's scope before a consumer's leaves the consumer active ([ADR 037](../adr/037-no-service-withdrawal.md)). |
 | Failure recovery (§4.4) | Recorded inverses roll back partial activation. See [failure behavior](#failure-behavior) for re-registration, sibling processing, and startup rollback. |
 | Replacement at integration boundaries | Registry refresh removes retired contributions and restores packaged defaults. Discovery captures a provider generation. Cache identity includes its factory. Registry, discovery, cache, and client shutdown regression tests cover these contracts. |
 
@@ -325,7 +325,7 @@ Service withdrawal, derived contexts, isolation realms, service interception,
 typed event dispatch, asynchronous fibers, YAML loaders, configuration
 reconciliation, and hot module replacement are outside the API. The CLI composes on first access of `rebrew.app.main.app`
 and keeps its context and scope in `_COMPOSED` for the process lifetime; a run
-of one built-in command mounts only that command ([CLI composition](CLI.md)).
+of one built-in command mounts only that command ([CLI composition](../CLI.md)).
 Incremental scope operations do not make the umbrella command surface
 hot-reloadable.
 

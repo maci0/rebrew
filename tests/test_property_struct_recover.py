@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import itertools
 import re
+import string
 
 import pytest
 from hypothesis import given, settings
@@ -36,9 +37,13 @@ from rebrew.c_syntax.struct_recover import (
     synthesize_struct,
 )
 
-_IDENT = st.from_regex(r"\A[A-Za-z_][A-Za-z0-9_]{0,15}\Z", fullmatch=True)
-_DIGITS = st.from_regex(r"\A[0-9]{1,12}\Z", fullmatch=True)
-_HEX = st.from_regex(r"\A[0-9a-fA-F]{1,12}\Z", fullmatch=True)
+_IDENT = st.builds(
+    str.__add__,
+    st.sampled_from(string.ascii_letters + "_"),
+    st.text(string.ascii_letters + string.digits + "_", max_size=15),
+)
+_DIGITS = st.text(string.digits, min_size=1, max_size=12)
+_HEX = st.text(string.hexdigits, min_size=1, max_size=12)
 
 #: A primitive the width table knows, so array evidence has a base type.
 _PRIMITIVES = ("int", "short", "char", "undefined4", "uint32_t", "double")
