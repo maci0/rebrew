@@ -233,10 +233,12 @@ def build_function_registry(
     other sweeps); skeleton generation would create bogus source files for
     them.
     """
-    from rebrew.formats.binary_loader import iat_slot_vas
-
     registry: dict[int, RegistryEntry] = {}
-    iat_vas = iat_slot_vas(bin_path) if bin_path and Path(bin_path).is_file() else set()
+    iat_vas = set()
+    if bin_path and Path(bin_path).is_file():
+        from rebrew.formats.binary_loader import iat_slot_vas
+
+        iat_vas = iat_slot_vas(bin_path)
 
     # --- Discovery inventory ---
     r2_bogus = set(getattr(cfg, "r2_bogus_vas", []) or ()) if cfg else set()
