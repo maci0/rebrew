@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import tempfile
 lazy from pathlib import Path
 
@@ -10,7 +11,7 @@ import pytest
 from cli_json import cli_payload
 from typer.testing import CliRunner
 
-from rebrew.library.vendor import VendorError, app, vendor_trees
+from rebrew.library.vendor import VendorError, app, load_manifest, vendor_trees
 from rebrew.utils import redact_log_personal_data
 
 PRISTINE = "int f(void)\n{\n    return 1;\n}\n"
@@ -190,6 +191,17 @@ class TestVendor:
         checksums.write_bytes(b"\xef\xbb\xbf" + f"{'0' * 64}  lib-1/{nfc}\n".encode())
         with pytest.raises(VendorError, match="sha256 differs"):
             verify_pristine(tmp_path, manifest)
+
+    @pytest.mark.parametrize("key", ["files", "patches"])
+    @pytest.mark.parametrize("alias", ["a//b", "a/./b"])
+    def test_one_path_under_two_spellings_is_a_duplicate(
+        self, tmp_path: Path, key: str, alias: str
+    ) -> None:
+        manifest = _tree(tmp_path)
+        text = re.sub(rf"(?m)^{key} = .*$", f'{key} = ["a/b", "{alias}"]', manifest.read_text())
+        manifest.write_text(text)
+        with pytest.raises(VendorError, match=f"{key} contains duplicate paths"):
+            load_manifest(tmp_path, manifest)
 
     def test_duplicate_checksum(self, tmp_path: Path) -> None:
         manifest = _tree(tmp_path)

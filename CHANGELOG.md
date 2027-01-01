@@ -2,6 +2,7 @@
 
 - **Fix:** `verify --jobs` sets the number of workers that compile batches, not only those that compare functions.
 - **Performance:** `verify` splits compile batches only as far as needed to fill the workers, so projects with many flag groups start the compiler less often.
+- **Fix:** `library vendor` rejects a manifest that lists one patch under two spellings, such as `a//b` and `a/./b`. It applied the patch twice.
 
 ## [6.196.0] - 2027-01-01
 
