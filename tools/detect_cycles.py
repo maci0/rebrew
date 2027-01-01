@@ -25,6 +25,7 @@ Also importable for tests::
 lazy import ast
 lazy import os
 lazy from collections import defaultdict
+lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 
@@ -62,7 +63,13 @@ def _module_level_imports(stmts: list[ast.stmt]) -> list[ast.Import | ast.Import
     return found
 
 
-def _parse_module(filepath: str | Path) -> tuple[ast.Module | None, bool]:
+def _parse(raw: bytes, path: Path) -> ast.Module:
+    return ast.parse(raw, filename=str(path))
+
+
+def _parse_module(
+    filepath: str | Path, parse: Callable[[bytes, Path], ast.Module] = _parse
+) -> tuple[ast.Module | None, bool]:
     """Parse one file, returning ``(tree, unparseable)``.
 
     ``(None, False)`` is an unreadable file; ``(None, True)`` is a file that
@@ -75,7 +82,7 @@ def _parse_module(filepath: str | Path) -> tuple[ast.Module | None, bool]:
     except Exception:
         return None, False
     try:
-        return ast.parse(raw, filename=str(path)), False
+        return parse(raw, path), False
     except Exception:
         return None, True
 
@@ -265,7 +272,9 @@ def _module_name(path: Path, package_root: str, file: str) -> str:
     return mod_name
 
 
-def _collect_graph(root: str) -> tuple[dict[str, set[str]], list[str]]:
+def _collect_graph(
+    root: str, parse: Callable[[bytes, Path], ast.Module] = _parse
+) -> tuple[dict[str, set[str]], list[str]]:
     """One walk: import edges plus unparseable module names.
 
     Sets, not lists: repeated ``import rebrew.x`` lines would otherwise
@@ -282,7 +291,7 @@ def _collect_graph(root: str) -> tuple[dict[str, set[str]], list[str]]:
                 continue
             path = Path(dirpath) / file
             mod_name = _module_name(path, package_root, file)
-            tree, failed = _parse_module(path)
+            tree, failed = _parse_module(path, parse)
             if failed:
                 bad.append(mod_name)
                 continue
@@ -341,14 +350,16 @@ def _cycles_from_edges(edges: dict[str, set[str]]) -> list[list[str]]:
     return cycles
 
 
-def detect_cycles(root: str) -> list[list[str]]:
+def detect_cycles(
+    root: str, parse: Callable[[bytes, Path], ast.Module] = _parse
+) -> list[list[str]]:
     """Return strongly-connected components (size > 1) of the import graph.
 
     *root* is the package directory, e.g. ``"src/rebrew"``. Module names come
     from paths relative to *root*'s parent, so absolute paths and non-``src/``
-    checkouts work alike.
+    checkouts work alike. *parse* may return a shared tree without function bodies.
     """
-    edges, _bad = _collect_graph(root)
+    edges, _bad = _collect_graph(root, parse)
     return _cycles_from_edges(edges)
 
 

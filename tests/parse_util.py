@@ -1,50 +1,14 @@
-"""Shared helper for the cached source-scan tests.
+"""One cached walk and read of the package and test trees.
 
-Each scan walks the tree with ``ast.parse`` under ``functools.cache``; the
-test that pins "a second call does not parse" counted parses identically in
-three files.
-
-Also holds the one cached package-tree walk: several whole-package scans
-(``rglob("*.py")`` over ``src/rebrew``) re-walked and re-read the same tree
-per test in one process, though the tree is immutable within a run.
+Several whole-tree scans re-walked and re-read the same files per test in one
+process, though the tree is immutable within a run. Scans of the package's
+syntax share :mod:`package_scan` instead.
 """
 
 from __future__ import annotations
 
-import ast
 from functools import cache
 from pathlib import Path
-from typing import Any, Protocol
-
-lazy import pytest
-
-
-class _CachedScan[T](Protocol):
-    """A zero-argument ``functools.cache`` wrapper."""
-
-    def __call__(self) -> T: ...
-    def cache_clear(self) -> None: ...
-
-
-def assert_scan_parses_once[T](monkeypatch: pytest.MonkeyPatch, scan: _CachedScan[T]) -> None:
-    """Clear *scan*'s cache, count parses, assert the second call adds none."""
-    scan.cache_clear()
-    parses = 0
-    real_parse = ast.parse
-
-    def counting(source: str, *args: Any, **kwargs: Any) -> ast.AST:
-        nonlocal parses
-        parses += 1
-        result: ast.AST = real_parse(source, *args, **kwargs)
-        return result
-
-    monkeypatch.setattr(ast, "parse", counting)
-    first = scan()
-    once = parses
-    assert once > 0
-    assert scan() is first
-    assert parses == once
-
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _PACKAGE_ROOT = _REPO_ROOT / "src" / "rebrew"

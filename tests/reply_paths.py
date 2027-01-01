@@ -56,7 +56,27 @@ def _member(schema: Any, name: str) -> Any:
     return additional if isinstance(additional, dict) else None
 
 
+def _names_a_root(value: Any, roots: list[str]) -> bool:
+    """Whether any string in *value* contains one of *roots*, whatever its schema says."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            for root in roots:
+                if root in item:
+                    return True
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
 def _host_paths(value: Any, schema: Any, where: str, roots: list[str]) -> Iterator[str]:
+    # Few replies name a root at all, and the schema walk below spells every
+    # member's position, whose length is quadratic in a deep reply's nesting.
+    if not _names_a_root(value, roots):
+        return
     # Iterative walk: a reply nested 100000 deep (the too-deep refusal case)
     # exceeds the recursion limit in a recursive walk, turning the refusal
     # the test asserts on into a "not JSON" engine error. Order is

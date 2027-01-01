@@ -96,11 +96,9 @@ class TestLiefDistributionIdentity:
 
 class TestPeLayoutCache:
     def test_cross_process_hit_preserves_pe_facts_without_importing_lief(
-        self, tmp_path: Path
+        self, tmp_path: Path, primed_pe: tuple[Path, dict[str, object]]
     ) -> None:
-        binary = _write_binary(tmp_path / "fixture.exe")
-        imported, before = _load(tmp_path, binary)
-        assert imported
+        binary, before = primed_pe
         assert before["pointer_size"] == 8
         assert before["data_directories"]
         sections = before["sections"]
@@ -142,6 +140,15 @@ class TestPeLayoutCache:
     ) -> None:
         binary, before = primed_pe
         assert _load_in_process(monkeypatch, binary, override) == (True, before)
+
+    def test_each_format_hint_keeps_its_own_layout(
+        self, monkeypatch: pytest.MonkeyPatch, primed_pe: tuple[Path, dict[str, object]]
+    ) -> None:
+        """One entry for both hints made a command that loads the image under each parse twice, every run."""
+        binary, before = primed_pe
+        assert _load_in_process(monkeypatch, binary, "format") == (True, before)
+        assert _load_in_process(monkeypatch, binary) == (False, before)
+        assert _load_in_process(monkeypatch, binary, "format") == (False, before)
 
     @pytest.mark.parametrize("damage", ["truncate", "valid-json-change"])
     def test_damaged_entry_reparses(

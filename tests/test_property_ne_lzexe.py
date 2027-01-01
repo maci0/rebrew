@@ -179,9 +179,7 @@ def ne_blob(draw: st.DrawFn) -> tuple[bytes, int, NeSpec]:
     return bytes(mz) + bytes(header) + tables, len(mz), spec
 
 
-@settings(max_examples=300, deadline=None)
-@given(ne_blob())
-def test_ne_tables_robust_on_structured_blobs(data: tuple[bytes, int, NeSpec]) -> None:  # type: ignore[misc]
+def _check_ne_tables_robust_on_structured_blobs(data: tuple[bytes, int, NeSpec]) -> None:  # type: ignore[misc]
     """Fuzz: linker-shaped NE tables with forgeable record contents.  Each
     parser either raises :class:`NeParseError` or returns a well-shaped result;
     segments are 1-based and contiguous, absent segments carry no length, and
@@ -237,9 +235,7 @@ def test_ne_tables_robust_on_structured_blobs(data: tuple[bytes, int, NeSpec]) -
         assert (exp.name, exp.ordinal) in spec.exports
 
 
-@settings(max_examples=300, deadline=None)
-@given(ne_blob())
-def test_ne_entry_table_is_ordinal_contiguous(data: tuple[bytes, int, NeSpec]) -> None:  # type: ignore[misc]
+def _check_ne_entry_table_is_ordinal_contiguous(data: tuple[bytes, int, NeSpec]) -> None:  # type: ignore[misc]
     """Fuzz: entry table on linker-shaped NE. Ordinals are 1-based and
     strictly increasing, segments and offsets fit u16, and re-parsing
     the same bytes yields the same table (pair assertion)."""
@@ -258,6 +254,14 @@ def test_ne_entry_table_is_ordinal_contiguous(data: tuple[bytes, int, NeSpec]) -
         previous = ordinal
         assert 0 <= segment <= 0xFFFF
         assert 0 <= offset <= 0xFFFF
+
+
+@settings(max_examples=300, deadline=None)
+@given(ne_blob())
+def test_structured_ne_blobs(data: tuple[bytes, int, NeSpec]) -> None:
+    """Every NE table reader over the same drawn blob."""
+    _check_ne_tables_robust_on_structured_blobs(data)
+    _check_ne_entry_table_is_ordinal_contiguous(data)
 
 
 @settings(max_examples=300, deadline=None)

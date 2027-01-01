@@ -268,13 +268,15 @@ def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any
 
     from rebrew.utils import floor_pct
 
-    def _cosine(left: list[str], right: list[str]) -> float:
-        lcounts, rcounts = Counter(left), Counter(right)
+    def _counted(mnemonics: list[str]) -> tuple[Counter[str], float]:
+        counts = Counter(mnemonics)
+        return counts, math.sqrt(sum(v * v for v in counts.values()))
+
+    def _cosine(left: tuple[Counter[str], float], right: tuple[Counter[str], float]) -> float:
+        (lcounts, lnorm), (rcounts, rnorm) = left, right
         if not lcounts or not rcounts:
             return 0.0
-        dot = sum(lcounts[m] * rcounts.get(m, 0) for m in lcounts)
-        lnorm = math.sqrt(sum(v * v for v in lcounts.values()))
-        rnorm = math.sqrt(sum(v * v for v in rcounts.values()))
+        dot = sum(count * rcounts.get(m, 0) for m, count in lcounts.items())
         if lnorm == 0.0 or rnorm == 0.0:
             return 0.0
         cosine = min(1.0, max(0.0, dot / (lnorm * rnorm)))
@@ -295,6 +297,8 @@ def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any
             "matched_blocks": 0,
         }
     sizes = [s for _, s, _ in tblocks]
+    tcounted = [_counted(block[2]) for block in tblocks]
+    ccounted = [_counted(block[2]) for block in cblocks]
     used: set[int] = set()
     match_map: dict[int, int] = {}
     score_weight = 0.0
@@ -303,7 +307,7 @@ def _scalar(target_code: bytes, candidate_code: bytes, va: int) -> dict[str, Any
         for ci in range(len(cblocks)):
             if ci in used:
                 continue
-            score = _cosine(tblocks[ti][2], cblocks[ci][2])
+            score = _cosine(tcounted[ti], ccounted[ci])
             if score > best_score:  # argmax keeps the first on ties
                 best_c, best_score = ci, score
         if best_c is not None and best_score > 0.0:

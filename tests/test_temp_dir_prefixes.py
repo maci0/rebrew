@@ -8,77 +8,42 @@ enforces the convention.
 
 from __future__ import annotations
 
-import ast
-from functools import cache
-from pathlib import Path
+lazy from pathlib import Path
 
 import pytest
-from parse_util import assert_scan_parses_once, package_py_files, package_py_text
+from package_scan import SANDBOX_FACTORIES, package_scan
 
 from rebrew.compiler.temp_dirs import _TEMP_DIR_PREFIXES
 
-_SRC = Path(__file__).resolve().parent.parent / "src" / "rebrew"
 
-#: ``writable_temp_dir("x")`` and ``make_sandbox_dir("x")``: both the direct
-#: callers and the toolchain modules that hand a prefix to
-#: :func:`rebrew.compiler.dosbox.make_sandbox_dir`.
-_SANDBOX_FACTORIES = frozenset({"writable_temp_dir", "make_sandbox_dir"})
-
-
-@cache
-def _shipped_prefixes() -> set[str]:
-    """Return every literal prefix passed to a sandbox factory in ``src/``.
-
-    Cached for the process. Both callers read the same tree, and the suite
-    does not rewrite those sources between them.
-    """
-    found: set[str] = set()
-    for path in package_py_files(_SRC):
-        source = package_py_text(path)
-        if not any(factory in source for factory in _SANDBOX_FACTORIES):
-            continue  # no call to a factory; parsing every file dominated the cost
-        tree = ast.parse(source, filename=str(path))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-            if name not in _SANDBOX_FACTORIES:
-                continue
-            if (
-                node.args
-                and isinstance(node.args[0], ast.Constant)
-                and isinstance(node.args[0].value, str)
-            ):
-                found.add(node.args[0].value)
-            for kw in node.keywords:
-                if (
-                    kw.arg in ("prefix", "sandbox_prefix")
-                    and isinstance(kw.value, ast.Constant)
-                    and isinstance(kw.value.value, str)
-                ):
-                    found.add(kw.value.value)
-    return found
+def _shipped_prefixes(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
+    """Return every literal prefix passed to a sandbox factory in ``src/``."""
+    return {
+        literal.value
+        for facts in package_scan(tmp_path_factory).files.values()
+        for literal in facts.literals
+        if literal.callee in SANDBOX_FACTORIES and literal.slot in {"0", "prefix", "sandbox_prefix"}
+    }
 
 
 class TestSandboxPrefixSweep:
-    def test_prefix_scan_parses_each_file_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A second call does not parse. The count does not move with load."""
-        assert_scan_parses_once(monkeypatch, _shipped_prefixes)
-
-    def test_every_shipped_prefix_is_swept(self) -> None:
+    def test_every_shipped_prefix_is_swept(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         """No shipped caller creates a sandbox the sweep cannot reclaim."""
         undeclared = sorted(
-            prefix for prefix in _shipped_prefixes() if not prefix.startswith(_TEMP_DIR_PREFIXES)
+            prefix
+            for prefix in _shipped_prefixes(tmp_path_factory)
+            if not prefix.startswith(_TEMP_DIR_PREFIXES)
         )
         assert not undeclared, (
             "these prefixes create sandboxes no sweep can see; add them to "
             f"temp_dirs._TEMP_DIR_PREFIXES: {undeclared}"
         )
 
-    def test_declared_prefixes_are_actually_used(self) -> None:
+    def test_declared_prefixes_are_actually_used(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
         """A declared prefix nothing creates is dead weight in the sweep."""
-        shipped = _shipped_prefixes()
+        shipped = _shipped_prefixes(tmp_path_factory)
         unused = sorted(
             declared
             for declared in _TEMP_DIR_PREFIXES

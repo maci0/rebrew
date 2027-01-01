@@ -1,5 +1,7 @@
 """Property-based tests for pure parser/math helpers (hypothesis)."""
 
+import functools
+import string
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -17,6 +19,19 @@ _OMF16_FIXTURE = (Path(__file__).parent / "fixtures" / "tg_msvc16.obj").read_byt
 
 if TYPE_CHECKING:
     from rebrew.catalog.models import GhidraDataLabel
+
+
+@functools.cache
+def _c_identifier(max_tail: int) -> st.SearchStrategy[str]:
+    """C identifiers with up to *max_tail* characters after the first.
+
+    Two draws; ``st.from_regex`` draws every character on its own.
+    """
+    return st.builds(
+        str.__add__,
+        st.sampled_from(string.ascii_letters + "_"),
+        st.text(string.ascii_letters + string.digits + "_", max_size=max_tail),
+    )
 
 
 @settings(max_examples=200, deadline=None)
@@ -80,12 +95,7 @@ def test_bytes_to_pat_line_reloc_masking_deterministic() -> None:
 # ---------------------------------------------------------------------------
 
 
-@settings(max_examples=200, deadline=None)
-@given(
-    st.binary(min_size=4, max_size=128),
-    st.lists(st.integers(min_value=0, max_value=127), max_size=6),
-)
-def test_pat_line_roundtrip_matches(code: bytes, reloc_offsets: list[int]) -> None:
+def _check_pat_line_roundtrip_matches(code: bytes, reloc_offsets: list[int]) -> None:
     """A .pat line written by bytes_to_pat_line must be readable and match the
     original function bytes via python-flirt (parse → compile → match).
 
@@ -110,12 +120,7 @@ def test_pat_line_roundtrip_matches(code: bytes, reloc_offsets: list[int]) -> No
     assert matches[0].names[0][0] == "_f"
 
 
-@settings(max_examples=200, deadline=None)
-@given(
-    st.binary(min_size=4, max_size=128),
-    st.lists(st.integers(min_value=0, max_value=127), max_size=6),
-)
-def test_pat_line_rejects_tampered_bytes(code: bytes, reloc_offsets: list[int]) -> None:
+def _check_pat_line_rejects_tampered_bytes(code: bytes, reloc_offsets: list[int]) -> None:
     """The signature must discriminate: tampering a byte inside the covered
     region (lead or CRC window) makes the match fail."""
     import flirt
@@ -145,12 +150,27 @@ def test_pat_line_rejects_tampered_bytes(code: bytes, reloc_offsets: list[int]) 
     assert len(matches) == 0
 
 
+@settings(max_examples=200, deadline=None)
+@given(
+    st.binary(min_size=4, max_size=128),
+    st.lists(st.integers(min_value=0, max_value=127), max_size=6),
+)
+def test_pat_line_matches_its_body_only(code: bytes, reloc_offsets: list[int]) -> None:
+    """The written line matches its own bytes and no tampered copy."""
+    _check_pat_line_roundtrip_matches(code, reloc_offsets)
+    _check_pat_line_rejects_tampered_bytes(code, reloc_offsets)
+
+
 # ---------------------------------------------------------------------------
 # c_parser declarator extraction (tree-sitter)
 # ---------------------------------------------------------------------------
 
 _RET_TYPES = ["int", "void", "char *", "unsigned int", "short", "unsigned short"]
 _PARAM_TYPES = ["int", "char *", "unsigned int", "short", "void *"]
+_LOWER_TAIL = string.ascii_lowercase + string.digits + "_"
+_FN_NAME = st.builds(
+    "fn_{}{}".format, st.sampled_from(string.ascii_lowercase), st.text(_LOWER_TAIL)
+)
 _RET_TYPE = st.sampled_from(_RET_TYPES)
 _PARAM_TYPE = st.sampled_from(_PARAM_TYPES)
 
@@ -158,7 +178,7 @@ _PARAM_TYPE = st.sampled_from(_PARAM_TYPES)
 @st.composite
 def _c_function_def(draw: Any) -> tuple[str, str]:
     """Draw (name, source) for a well-formed C function definition."""
-    name = draw(st.from_regex(r"fn_[a-z][a-z0-9_]*", fullmatch=True))
+    name = draw(_FN_NAME)
     ret = draw(_RET_TYPE)
     n_params = draw(st.integers(min_value=0, max_value=3))
     params = ", ".join(f"{draw(_PARAM_TYPE)} p{i}" for i in range(n_params))
@@ -166,9 +186,7 @@ def _c_function_def(draw: Any) -> tuple[str, str]:
     return name, f"{ret} {name}({params}) {body}"
 
 
-@settings(max_examples=200, deadline=None)
-@given(_c_function_def())
-def test_extract_function_name_roundtrip(data: tuple[str, str]) -> None:
+def _check_extract_function_name_roundtrip(data: tuple[str, str]) -> None:
     """The name extracted from a generated definition must round-trip; the
     prototype must keep the name and end at the parameter list."""
     from rebrew.c_syntax.parser import extract_function_name_and_proto
@@ -209,9 +227,7 @@ def test_find_c_function_definitions_all_names(defs: list[tuple[str, str]]) -> N
     assert lines[0] >= 1
 
 
-@settings(max_examples=200, deadline=None)
-@given(_c_function_def())
-def test_extract_function_name_from_line_roundtrip(data: tuple[str, str]) -> None:
+def _check_extract_function_name_from_line_roundtrip(data: tuple[str, str]) -> None:
     """A single-line definition (as found in decomp .c files) yields the same
     name via the line-based extractor."""
     from rebrew.c_syntax.parser import extract_function_name_from_line
@@ -223,6 +239,14 @@ def test_extract_function_name_from_line_roundtrip(data: tuple[str, str]) -> Non
     got_name, proto = result
     assert got_name == name
     assert line in proto or proto == line
+
+
+@settings(max_examples=200, deadline=None)
+@given(_c_function_def())
+def test_generated_definition_name_is_extracted(data: tuple[str, str]) -> None:
+    """The source and line extractors over the same drawn definition."""
+    _check_extract_function_name_roundtrip(data)
+    _check_extract_function_name_from_line_roundtrip(data)
 
 
 # ---------------------------------------------------------------------------
@@ -303,9 +327,9 @@ _C_KEYWORDS = frozenset(
 
 
 _SOURCE_RET = st.sampled_from(["int", "void", "char *", "unsigned int", "long", "float"])
-_SOURCE_NAME = st.from_regex(r"[a-z][a-z0-9_]{0,12}", fullmatch=True).filter(
-    lambda n: n not in _C_KEYWORDS
-)
+_SOURCE_NAME = st.builds(
+    str.__add__, st.sampled_from(string.ascii_lowercase), st.text(_LOWER_TAIL, max_size=12)
+).filter(lambda n: n not in _C_KEYWORDS)
 _SOURCE_PARAMS = st.sampled_from(["void", "int x", "int a, int b", "char *s", "void *ctx", ""])
 _SOURCE_BODY = st.sampled_from(["{ return 0; }", "{}", "{ return x; }", "{\n    return 0;\n}"])
 
@@ -320,9 +344,7 @@ def c_function_source(draw: st.DrawFn) -> tuple[str, str]:
     return f"{ret} {name}({params}) {body}", name
 
 
-@settings(max_examples=200, deadline=None)
-@given(c_function_source())
-def test_extract_function_name_matches(data: tuple[str, str]) -> None:
+def _check_extract_function_name_matches(data: tuple[str, str]) -> None:
     from rebrew.c_syntax.parser import extract_function_name_and_proto
 
     source, expected = data
@@ -333,14 +355,20 @@ def test_extract_function_name_matches(data: tuple[str, str]) -> None:
     assert proto.strip()
 
 
-@settings(max_examples=200, deadline=None)
-@given(c_function_source())
-def test_find_c_function_definitions_contains_name(data: tuple[str, str]) -> None:
+def _check_find_c_function_definitions_contains_name(data: tuple[str, str]) -> None:
     from rebrew.c_syntax.parser import find_c_function_definitions
 
     source, expected = data
     names = [n for n, _line in find_c_function_definitions(source)]
     assert expected in names, f"{expected!r} not in {names} for {source!r}"
+
+
+@settings(max_examples=200, deadline=None)
+@given(c_function_source())
+def test_generated_source_yields_its_definition(data: tuple[str, str]) -> None:
+    """The extractor and the finder over the same drawn source."""
+    _check_extract_function_name_matches(data)
+    _check_find_c_function_definitions_contains_name(data)
 
 
 # ---------------------------------------------------------------------------
@@ -408,18 +436,14 @@ def test_trim_trailing_padding_invariants(data: bytes) -> None:
 # ---------------------------------------------------------------------------
 
 
-@settings(max_examples=300, deadline=None)
-@given(st.integers(min_value=0, max_value=0xFFFFFFFF))
-def test_parse_va_hex_roundtrip(va: int) -> None:
+def _check_parse_va_hex_roundtrip(va: int) -> None:
     """0x%08x input must parse back to the same int."""
     from rebrew.cli import parse_va
 
     assert parse_va(f"0x{va:08x}") == va
 
 
-@settings(max_examples=300, deadline=None)
-@given(st.integers(min_value=0, max_value=0xFFFFFFFF))
-def test_parse_va_prefix_invariance(va: int) -> None:
+def _check_parse_va_prefix_invariance(va: int) -> None:
     """Bare hex (no 0x) parses identically — always base 16."""
     from rebrew.cli import parse_va
 
@@ -428,9 +452,7 @@ def test_parse_va_prefix_invariance(va: int) -> None:
     assert parse_va("0x" + bare) == va
 
 
-@settings(max_examples=200, deadline=None)
-@given(st.integers(min_value=0, max_value=0xFFFFFFFF))
-def test_parse_va_whitespace_tolerance(va: int) -> None:
+def _check_parse_va_whitespace_tolerance(va: int) -> None:
     from rebrew.cli import parse_va
 
     assert parse_va(f"  0x{va:08x}  ") == va
@@ -471,7 +493,7 @@ def coff_obj_spec(draw: st.DrawFn) -> tuple[bytes, str, int, list[tuple[str, int
     """A valid COFF .obj spec: code, function symbol, its section offset, and
     a set of section-defined symbols (``$L``/``$SG``/``??_C@``/plain names)."""
     code = draw(st.binary(min_size=0, max_size=128))
-    func_symbol = draw(st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,7}", fullmatch=True))
+    func_symbol = draw(_c_identifier(7))
     func_value = draw(st.integers(min_value=0, max_value=len(code)))
     n_syms = draw(st.integers(min_value=0, max_value=5))
     section_symbols: list[tuple[str, int]] = []
@@ -485,7 +507,7 @@ def coff_obj_spec(draw: st.DrawFn) -> tuple[bytes, str, int, list[tuple[str, int
         elif kind == "??_C@":
             name = f"??_C@_0{draw(st.integers(min_value=0, max_value=99))}@X@t{draw(st.integers(min_value=0, max_value=99999))}@"
         else:
-            name = draw(st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,20}", fullmatch=True))
+            name = draw(_c_identifier(20))
         if name in used:
             continue
         used.add(name)
@@ -493,9 +515,7 @@ def coff_obj_spec(draw: st.DrawFn) -> tuple[bytes, str, int, list[tuple[str, int
     return code, func_symbol, func_value, section_symbols
 
 
-@settings(max_examples=200, deadline=None)
-@given(coff_obj_spec())
-def test_extract_local_labels_invariants(
+def _check_extract_local_labels_invariants(
     data: tuple[bytes, str, int, list[tuple[str, int]]],
 ) -> None:
     """Fuzz: ``_extract_local_labels`` maps every ``$``-prefixed same-section
@@ -525,9 +545,7 @@ def test_extract_local_labels_invariants(
     assert out == expected
 
 
-@settings(max_examples=200, deadline=None)
-@given(coff_obj_spec())
-def test_extract_string_symbols_content_in_section(
+def _check_extract_string_symbols_content_in_section(
     data: tuple[bytes, str, int, list[tuple[str, int]]],
 ) -> None:
     """Fuzz: every extracted string's content must appear verbatim in the
@@ -576,9 +594,7 @@ def _mutate(obj: bytes) -> list[bytes]:
     return variants
 
 
-@settings(max_examples=100, deadline=None)
-@given(coff_obj_spec())
-def test_obj_helpers_robust_on_malformed(
+def _check_obj_helpers_robust_on_malformed(
     data: tuple[bytes, str, int, list[tuple[str, int]]],
 ) -> None:
     """Fuzz: truncated/corrupted .obj blobs must never make the extraction
@@ -617,14 +633,23 @@ def test_obj_helpers_robust_on_malformed(
                 assert b"\x00" not in content[:-1]
 
 
+@settings(max_examples=200, deadline=None)
+@given(coff_obj_spec())
+def test_obj_helpers_on_generated_coff_objects(
+    data: tuple[bytes, str, int, list[tuple[str, int]]],
+) -> None:
+    """Each ``round_trip`` object helper over the same drawn object."""
+    _check_extract_local_labels_invariants(data)
+    _check_extract_string_symbols_content_in_section(data)
+    _check_obj_helpers_robust_on_malformed(data)
+
+
 # ---------------------------------------------------------------------------
 # _name_encoded_va — Ghidra auto-name VA decoding
 # ---------------------------------------------------------------------------
 
 
-@settings(max_examples=300, deadline=None)
-@given(st.integers(min_value=0, max_value=0xFFFFFFFF))
-def test_name_encoded_va_roundtrip(va: int) -> None:
+def _check_name_encoded_va_roundtrip(va: int) -> None:
     """``_g_<hex>`` with a 6-8 digit suffix decodes back to the same VA."""
     from rebrew.matching.round_trip import _name_encoded_va
 
@@ -633,6 +658,16 @@ def test_name_encoded_va_roundtrip(va: int) -> None:
         assert _name_encoded_va(f"_g_{va:x}") == va
     elif va < 0x100000:
         assert _name_encoded_va(f"_g_{va:x}") is None
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.integers(min_value=0, max_value=0xFFFFFFFF))
+def test_va_spellings_parse_to_the_same_int(va: int) -> None:
+    """Every spelling of the same drawn VA."""
+    _check_parse_va_hex_roundtrip(va)
+    _check_parse_va_prefix_invariance(va)
+    _check_parse_va_whitespace_tolerance(va)
+    _check_name_encoded_va_roundtrip(va)
 
 
 @settings(max_examples=300, deadline=None)
@@ -1293,7 +1328,7 @@ def _symbol_addrs_row(draw: st.DrawFn) -> Any:
     from rebrew.symbol_addrs import SymbolRow
 
     va = draw(st.integers(min_value=0, max_value=0xFFFFFFFF))
-    name = draw(st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,24}", fullmatch=True))
+    name = draw(_c_identifier(24))
     kind = draw(_SYMBOL_KIND_NAME)
     size = draw(_SYMBOL_SIZE)
     # Detail must not embed the `` -- `` separator (parser truncates) and must
@@ -1329,7 +1364,7 @@ def test_parse_symbol_addrs_format_roundtrip(rows: list[Any]) -> None:
     st.lists(
         st.tuples(
             st.integers(min_value=0, max_value=0xFFFFFFFF),
-            st.from_regex(r"[A-Za-z_][A-Za-z0-9_]{0,24}", fullmatch=True),
+            _c_identifier(24),
         ),
         min_size=0,
         max_size=16,

@@ -928,10 +928,13 @@ def _compiling_at(
 def test_a_candidate_reports_its_remote_compiles_and_forwards_the_attribution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The backend charges a verification by the compiles it made and meters the time it waited."""
+    """The backend charges a verification by the compiles it made and meters the time it waited.
+
+    Supervised, with real children: ``test_two_concurrent_compiling_ops_count_only_their_own_compiles``.
+    """
     seen: list[dict[str, str]] = []
     with _recompile(seen) as url:
-        config, entries = _compiling_at(url, tmp_path, monkeypatch, in_process=False)
+        config, entries = _compiling_at(url, tmp_path, monkeypatch)
         status, raw = dispatch(
             config,
             "rebrew.verify_function",
@@ -1612,12 +1615,13 @@ def test_two_concurrent_compiling_ops_count_only_their_own_compiles(
     """The long-running server holds one ledger per call: compiles in flight together never cross."""
     from concurrent.futures import ThreadPoolExecutor
 
-    from rebrew.matcher.compiler import generate_flag_combinations
     from rebrew.ops import OpsServer
 
     token = secrets.token_hex(16)
     seen: list[dict[str, str]] = []
-    with _recompile(seen, meet=2) as url:
+    installed = ["msvc-6.0", "msvc-7.0", "msvc-7.1"]
+    # The sweep compiles one toolchain at a time, so the two held compiles are one of each job.
+    with _recompile(seen, meet=2, installed=installed) as url:
         config, entries = _compiling_at(url, tmp_path, monkeypatch, in_process=False)
         requests = {
             "job-verify": (
@@ -1631,7 +1635,9 @@ def test_two_concurrent_compiling_ops_count_only_their_own_compiles(
             "job-search": (
                 "rebrew.flag_search",
                 _flag_search(
-                    entries, tier="quick", attribution={**ATTRIBUTION, "job": "job-search"}
+                    entries,
+                    compare_toolchains=True,
+                    attribution={**ATTRIBUTION, "job": "job-search"},
                 ),
             ),
         }
@@ -1665,10 +1671,7 @@ def test_two_concurrent_compiling_ops_count_only_their_own_compiles(
         job: sum(json.loads(h["X-Relumea-Attribution"])["job"] == job for h in seen)
         for job in requests
     }
-    assert posted == {
-        "job-verify": 1,
-        "job-search": len(generate_flag_combinations("quick", "msvc-6.0")) + 1,
-    }
+    assert posted == {"job-verify": 1, "job-search": len(installed)}
     for job, (status, reply) in replies.items():
         assert status == 200, reply
         assert reply["remote_compile"]["count"] == posted[job], job

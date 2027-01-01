@@ -2696,7 +2696,7 @@ The separate annotation walk skips function-prototype parses (one sample:
 3.339s, 664 rows). New gates: symlink rejection, verify-cache parse count,
 prototype call count.
 
-`rebrew status` keeps one delete-safe PE layout entry per binary path under
+`rebrew status` keeps one delete-safe PE layout entry per binary path and format hint under
 `$XDG_CACHE_HOME/rebrew/pe-layout/` (usually `~/.cache/rebrew/pe-layout/`),
 with the same atomic sidecar writes as the repository's other derived caches.
 An entry holds LIEF's section and data-directory layouts, architecture, image

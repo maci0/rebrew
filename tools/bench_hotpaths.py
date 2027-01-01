@@ -1496,12 +1496,28 @@ def _diff_structural_canonical(sink: list[Any]) -> list[Any]:
     ]
 
 
+#: Most timed samples a workload takes, and the divisor of its fixture size
+#: where no pinned digest fixes that size. Lowered only by the suite, which
+#: proves the output checks and reports no timing.
+MAX_SAMPLES = 41
+SHRINK = 1
+
+
+def _samples(count: int) -> int:
+    return min(count, MAX_SAMPLES)
+
+
+def _sized(count: int) -> int:
+    return count // SHRINK
+
+
 def bench_annotation_parsing() -> dict[str, Any]:
     """read_source_bindings over a synthetic 200-function .c."""
     from rebrew.metadata.bindings import read_source_bindings
 
+    count = _sized(200)
     blocks = []
-    for i in range(200):
+    for i in range(count):
         va = 0x10001000 + i * 0x100
         blocks.append(
             f"/* ADDRESS: SERVER 0x{va:x} */\nint func_{i}(int a, int b) {{ return a + b; }}\n\n"
@@ -1520,11 +1536,12 @@ def bench_annotation_parsing() -> dict[str, Any]:
             annos = read_source_bindings(src, metadata_dir=None)
             sink.append([(a.name, a.va) for a in annos])
 
-        row = measure(run, repeat=10, reset=_clear_parse_caches)
-        expected = [(f"func_{i}", 0x10001000 + i * 0x100) for i in range(200)]
-        assert len(sink) == 11, "every timed run must parse the annotations"
+        repeat = _samples(10)
+        row = measure(run, repeat=repeat, reset=_clear_parse_caches)
+        expected = [(f"func_{i}", 0x10001000 + i * 0x100) for i in range(count)]
+        assert len(sink) == repeat + 1, "every timed run must parse the annotations"
         assert all(seen == expected for seen in sink), "annotation parsing returned wrong bindings"
-        return {"ops": 200, "output_sha256": _output_sha256(expected), **row}
+        return {"ops": count, "output_sha256": _output_sha256(expected), **row}
 
 
 def bench_metadata_load() -> dict[str, Any]:
@@ -1534,9 +1551,10 @@ def bench_metadata_load() -> dict[str, Any]:
     from rebrew.metadata.files import clear_parsed_members
     from rebrew.metadata.functions import clear_metadata_cache, load_metadata, save_metadata
 
+    count = _sized(500)
     rows = {
         ("SERVER", 0x10001000 + i * 0x100): {"status": "STUB", "size": 64 + i % 8, "cflags": "/O2"}
-        for i in range(500)
+        for i in range(count)
     }
     with tempfile.TemporaryDirectory() as d:
         meta_dir = Path(d)
@@ -1554,12 +1572,13 @@ def bench_metadata_load() -> dict[str, Any]:
             # harness equality is not charged to the load.
             sink.append(load_metadata(meta_dir))
 
-        row = measure(run, repeat=10, reset=reset)
+        repeat = _samples(10)
+        row = measure(run, repeat=repeat, reset=reset)
         # Full content, not only the count: a loader returning 500
         # placeholder rows would pass ``len == 500`` while timing nothing.
-        assert len(sink) == 11, "every timed run must load the full store"
+        assert len(sink) == repeat + 1, "every timed run must load the full store"
         assert all(entries == rows for entries in sink), "metadata load returned wrong rows"
-        return {"ops": 500, "output_sha256": _output_sha256(sorted(rows.items())), **row}
+        return {"ops": count, "output_sha256": _output_sha256(sorted(rows.items())), **row}
 
 
 def bench_catalog_grid() -> dict[str, Any]:
@@ -1632,13 +1651,14 @@ def bench_catalog_grid() -> dict[str, Any]:
 
                 clear_structure_json_cache()
 
-            row = measure(run, repeat=5, reset=reset_catalog_caches)
+            repeat = _samples(5)
+            row = measure(run, repeat=repeat, reset=reset_catalog_caches)
             # Every run (warm-up + 5 timed) must report the full fixture
             # work, not only exit 0: a catalog skipping the registry/grid
             # build (registry/text_size 0) would pass exit-code-only while
             # timing no catalog work. Pin the fields the fixture decides:
             # 2 inventory functions, nonempty .text.
-            assert len(payload_sink) == 1 + 1 + 5, "every timed run must invoke catalog"
+            assert len(payload_sink) == 2 + repeat, "every timed run must invoke catalog"
             # Byte-identical payloads, not only the two pinned fields: a
             # timed run emitting a plausible registry/text_size while
             # skipping the grid build passed the field checks above.
@@ -1680,8 +1700,9 @@ def bench_verify_cache() -> dict[str, Any]:
     """VerifyCache save + load round-trip with 500 entries."""
     from rebrew.verify.cache import VerifyCache, VerifyCacheEntry
 
+    count = _sized(500)
     entries: dict[str, VerifyCacheEntry] = {}
-    for i in range(500):
+    for i in range(count):
         va = 0x10001000 + i * 0x100
         entries[f"0x{va:08x}"] = VerifyCacheEntry(
             source_hash=f"hash{i}",
@@ -1702,15 +1723,20 @@ def bench_verify_cache() -> dict[str, Any]:
         # Sink only; exact round-trip compare runs after timing (below).
         sink.append(VerifyCache.from_dict(cache.to_dict()))
 
-    row = measure(run, repeat=10)
+    repeat = _samples(10)
+    row = measure(run, repeat=repeat)
     # Exact round-trip: a shortcut ``from_dict`` returning an empty or
     # partial cache must fail here, not read as a speedup. ``is not None``
     # passed for any dict, including ``{}``.
-    assert len(sink) == 11, "every timed run must round-trip the cache"
+    assert len(sink) == repeat + 1, "every timed run must round-trip the cache"
     assert all(restored.entries == entries for restored in sink), (
         "verify cache round-trip lost entries"
     )
-    return {"ops": 500, "output_sha256": _output_sha256(_verify_entries_canonical(entries)), **row}
+    return {
+        "ops": count,
+        "output_sha256": _output_sha256(_verify_entries_canonical(entries)),
+        **row,
+    }
 
 
 def bench_near_diag() -> dict[str, Any]:
@@ -1727,6 +1753,7 @@ def bench_near_diag() -> dict[str, Any]:
     """
     from rebrew.compare.near_analysis import analyze
 
+    count = _sized(200)
     pairs = [
         (
             bytes([0x89, 0xC0 + dst_t * 8, 0x83, 0xC0 + dst_t, imm, 0xC3]),
@@ -1736,8 +1763,8 @@ def bench_near_diag() -> dict[str, Any]:
         for dst_c in range(8)
         if dst_t != dst_c
         for imm in (0, 1, 7, 42)
-    ][:200]
-    assert len(set(pairs)) == len(pairs) == 200
+    ][:count]
+    assert len(set(pairs)) == len(pairs) == count
 
     sink: list[Any] = []
 
@@ -1745,10 +1772,11 @@ def bench_near_diag() -> dict[str, Any]:
         for t, c in pairs:
             sink.append(analyze(t, c, None, 0x1000))
 
-    row = measure(run, repeat=5)
+    repeat = _samples(5)
+    row = measure(run, repeat=repeat)
     verdicts = {r["verdict"] for r in sink}
     assert verdicts == {"EFFECTIVE (matches modulo register allocation)"}, verdicts
-    assert len(sink) == len(pairs) * (1 + 5)
+    assert len(sink) == len(pairs) * (repeat + 1)
     # A verdict-only canned dict timed no classification: pin the exact
     # fields every pair produces (6 bytes, 3 insns, 5 register bytes).
 
@@ -1835,11 +1863,12 @@ def bench_cfg_blocks() -> dict[str, Any]:
         for t, c in pairs:
             sink.append(cfg_similarity(t, c))
 
-    row = measure(run, repeat=5)
+    repeat = _samples(5)
+    row = measure(run, repeat=repeat)
     # Every timed run (warm-up + 5 samples), not only the last: a shortcut
     # serving the first result and returning early later would still pass a
     # last-only check while timing nothing.
-    assert len(sink) == 200 * 6, "every timed run must repeat the comparison"
+    assert len(sink) == 200 * (repeat + 1), "every timed run must repeat the comparison"
     assert all(entry["matched_blocks"] >= 500 for entry in sink), sink[:1]
     # Pin exact scores: a canned ``matched_blocks=999`` dict passes the
     # count checks above while timing no comparison. Digest over the
@@ -1854,7 +1883,7 @@ def bench_cfg_blocks() -> dict[str, Any]:
         return hashlib.sha256(blob).hexdigest()
 
     _expected_cfg = "c1d24c4475de8fa31339abf0e2371793f552b93336b992b694a3f7ed5b28340f"
-    for run_index in range(6):
+    for run_index in range(repeat + 1):
         chunk = sink[run_index * 200 : (run_index + 1) * 200]
         assert _digest(chunk) == _expected_cfg, (
             f"cfg_blocks timed run {run_index} returned wrong scores"
@@ -1889,14 +1918,15 @@ def bench_signature_search() -> dict[str, Any]:
             clear_binary_cache()
             clear_structure_json_cache()
 
+        repeat = _samples(41)
         row = measure(
             lambda: sink.append(find_similar(cfg, 0x401000)),
-            repeat=41,
+            repeat=repeat,
             reset=reset_signature_search,
         )
         # Every timed run (warm-up + 41 samples) must return ranked rows: a
         # last-only check lets an early-return shortcut pass as a speedup.
-        assert len(sink) == 42, "every timed run must repeat the search"
+        assert len(sink) == repeat + 1, "every timed run must repeat the search"
         # A 1-row shortcut passes ``all(sink)`` (non-empty list) while timing
         # no ranking. Require the full per-run row count, not truthiness.
         assert all(len(result) == 10 for result in sink), (
@@ -1951,12 +1981,13 @@ def bench_binary_similarity() -> dict[str, Any]:
     def run() -> None:
         sink.append(score_matrix(sigs_a, sigs_b))
 
-    row = measure(run, repeat=5)
+    repeat = _samples(5)
+    row = measure(run, repeat=repeat)
     # A zero/constant matrix has the right shape while timing no scoring.
     # Require non-trivial values on every timed run (warm-up + 5 samples).
     # Shape is pinned here, outside the window: an assert inside ``run``
     # charged harness checking to every timed sample.
-    assert len(sink) == 6, "every timed run must repeat the scoring"
+    assert len(sink) == repeat + 1, "every timed run must repeat the scoring"
     for m in sink:
         assert m.shape == (600, 600), "score_matrix returned wrong shape"
         assert float(m.max()) > 0 and float(m.mean()) > 1.0, "score_matrix returned no scores"
@@ -2034,8 +2065,9 @@ def bench_ga_scoring() -> dict[str, Any]:
         for c in candidates:
             sink.append(score_candidate(target, c))
 
-    row = measure(run, repeat=5)
-    assert len(sink) == len(candidates) * 6
+    repeat = _samples(5)
+    row = measure(run, repeat=repeat)
+    assert len(sink) == len(candidates) * (repeat + 1)
     # Every candidate in every timed run must score: a constant-score
     # shortcut (same score regardless of input) passes a bare ``> 0``
     # predicate. Require the real spread across candidates.
@@ -2043,7 +2075,7 @@ def bench_ga_scoring() -> dict[str, Any]:
     # Per timed run, not pooled over the sink: pooled distinct values are
     # satisfied by the untimed warm-up alone while every timed run returns
     # one constant score.
-    for run_index in range(1, 6):
+    for run_index in range(1, repeat + 1):
         chunk = sink[run_index * len(candidates) : (run_index + 1) * len(candidates)]
         assert len({s.byte_score for s in chunk}) >= 3, (
             f"byte_score is constant in timed run {run_index}"
@@ -2064,7 +2096,7 @@ def bench_ga_scoring() -> dict[str, Any]:
         return hashlib.sha256(blob).hexdigest()
 
     _expected_ga = "9b9a71751586cd1e711f96c599be3c375c4cf01f5f01d9f95f46fbc17df25bf9"
-    for run_index in range(6):
+    for run_index in range(repeat + 1):
         chunk = sink[run_index * len(candidates) : (run_index + 1) * len(candidates)]
         assert _ga_digest(chunk) == _expected_ga, (
             f"ga_scoring timed run {run_index} returned wrong scores"
@@ -2090,8 +2122,9 @@ def bench_parse_tree() -> dict[str, Any]:
     """read_source_bindings + metadata merge over a 1000-function tree."""
     from rebrew.metadata.bindings import read_source_bindings
 
+    count = _sized(1000)
     blocks = []
-    for i in range(1000):
+    for i in range(count):
         va = 0x10001000 + i * 0x100
         blocks.append(f"/* ADDRESS: SERVER 0x{va:x} */\nint f_{i}(int a) {{ return a; }}\n\n")
     with tempfile.TemporaryDirectory() as d:
@@ -2104,7 +2137,7 @@ def bench_parse_tree() -> dict[str, Any]:
             meta_dir,
             {
                 ("SERVER", 0x10001000 + i * 0x100): {"status": "STUB", "size": 64}
-                for i in range(1000)
+                for i in range(count)
             },
         )
 
@@ -2115,13 +2148,14 @@ def bench_parse_tree() -> dict[str, Any]:
             anns = read_source_bindings(src, metadata_dir=meta_dir)
             sink.append([(a.name, a.va) for a in anns])
 
-        row = measure(run, repeat=5, reset=_clear_parse_caches)
+        repeat = _samples(5)
+        row = measure(run, repeat=repeat, reset=_clear_parse_caches)
         # Full names and addresses, not only the count: 1000 placeholder
         # bindings would pass ``len == 1000`` while timing no parse/merge.
-        expected = [(f"f_{i}", 0x10001000 + i * 0x100) for i in range(1000)]
-        assert len(sink) == 6, "every timed run must parse the tree"
+        expected = [(f"f_{i}", 0x10001000 + i * 0x100) for i in range(count)]
+        assert len(sink) == repeat + 1, "every timed run must parse the tree"
         assert all(seen == expected for seen in sink), "parse tree returned wrong bindings"
-        return {"ops": 1000, "output_sha256": _output_sha256(expected), **row}
+        return {"ops": count, "output_sha256": _output_sha256(expected), **row}
 
 
 def bench_diff_structural() -> dict[str, Any]:
@@ -2155,8 +2189,9 @@ def bench_diff_structural() -> dict[str, Any]:
             sink.append(diff_functions(target, c, None, as_dict=True))
             sink.append(structural_similarity(target, c))
 
-    row = measure(run, repeat=5, reset=clear_register_mask_cache)
-    assert len(sink) == 2 * len(candidates) * 6
+    repeat = _samples(5)
+    row = measure(run, repeat=repeat, reset=clear_register_mask_cache)
+    assert len(sink) == 2 * len(candidates) * (repeat + 1)
     # Pin every run to absolute expected totals/ratios, not the first
     # run: comparing repeats to the warm-up's own output passed a
     # shortcut that returns canned totals on *every* run (warm-up
@@ -2167,7 +2202,7 @@ def bench_diff_structural() -> dict[str, Any]:
     # a semantics change, not drift. Cross-checked: rounding the same
     # ratios reproduces the previous pin 0b1232... bit-exact.
     _expected_diff = "837a07b3b56284101c10d7f2cefb3eea2248f152456be3cf58569ac80692d3e1"
-    for run_index in range(6):
+    for run_index in range(repeat + 1):
         chunk = sink[run_index * 2 * len(candidates) : (run_index + 1) * 2 * len(candidates)]
         assert _output_sha256(_diff_structural_canonical(chunk)) == _expected_diff, (
             f"diff_structural timed run {run_index} returned wrong totals/ratios"
@@ -2186,7 +2221,8 @@ def bench_registry_build() -> dict[str, Any]:
     from rebrew.catalog.loaders import clear_structure_json_cache, load_function_structure
     from rebrew.catalog.registry import build_function_registry
 
-    rows = [{"va": 0x401000 + i * 16, "size": 32 + i % 16, "name": f"f_{i}"} for i in range(2000)]
+    count = _sized(2000)
+    rows = [{"va": 0x401000 + i * 16, "size": 32 + i % 16, "name": f"f_{i}"} for i in range(count)]
     with tempfile.TemporaryDirectory() as d:
         fl = Path(d) / "function_structure.json"
         fl.write_text(_json.dumps(rows), encoding="utf-8")
@@ -2199,14 +2235,15 @@ def bench_registry_build() -> dict[str, Any]:
             ]
             sink.append(build_function_registry(funcs, None))
 
-        row = measure(run, repeat=5, reset=clear_structure_json_cache)
+        repeat = _samples(5)
+        row = measure(run, repeat=repeat, reset=clear_structure_json_cache)
         # Exact content, not only size: a right-sized registry of
         # placeholder entries passes ``len == 2000`` while timing no
         # registry build. Compare every entry's name and canonical size
         # (derived from the fixture rows) on every run, after timing.
-        assert len(sink) == 6, "every timed run must build the registry"
-        assert all(len(reg) == 2000 for reg in sink), (
-            "registry holds wrong number of entries, want 2000"
+        assert len(sink) == repeat + 1, "every timed run must build the registry"
+        assert all(len(reg) == count for reg in sink), (
+            f"registry holds wrong number of entries, want {count}"
         )
         for reg in sink:
             assert all(
@@ -2214,7 +2251,7 @@ def bench_registry_build() -> dict[str, Any]:
                 and reg[entry["va"]]["canonical_size"] == entry["size"]
                 for entry in rows
             ), "registry entries lost names or sizes on a timed run"
-        return {"ops": 2000, "output_sha256": _output_sha256(rows), **row}
+        return {"ops": count, "output_sha256": _output_sha256(rows), **row}
 
 
 def bench_status_aggregation() -> dict[str, Any]:
@@ -2228,13 +2265,14 @@ def bench_status_aggregation() -> dict[str, Any]:
     from rebrew.config import ProjectConfig
     from rebrew.status import collect_status
 
+    count = _sized(500)
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
         _write_project_config(root)
         src_dir = root / "src" / "SERVER"
         src_dir.mkdir(parents=True)
         rows: list[dict[str, object]] = []
-        for i in range(500):
+        for i in range(count):
             va = 0x10001000 + i * 0x100
             rows.append({"va": va, "size": 64, "name": f"f_{i}"})
             (src_dir / f"f_{i}.c").write_text(
@@ -2249,7 +2287,7 @@ def bench_status_aggregation() -> dict[str, Any]:
             root,
             {
                 ("SERVER", 0x10001000 + i * 0x100): {"status": "STUB", "size": 64}
-                for i in range(500)
+                for i in range(count)
             },
         )
         cfg = ProjectConfig(
@@ -2267,7 +2305,8 @@ def bench_status_aggregation() -> dict[str, Any]:
         def run() -> None:
             sink.append(collect_status(cfg))
 
-        row = measure(run, repeat=5, reset=_clear_parse_caches)
+        repeat = _samples(5)
+        row = measure(run, repeat=repeat, reset=_clear_parse_caches)
         # Exact content, not only the total: a fabricated report with
         # total 500 and no aggregation passes ``total == 500`` while
         # timing nothing. Pin every field this fixture decides (500 STUB
@@ -2277,13 +2316,13 @@ def bench_status_aggregation() -> dict[str, Any]:
         # counts, so leaving them unpinned let a totals-only shortcut
         # stand in for the aggregation.
         expected_status = (
-            500,
-            500,
-            500,
-            {"STUB": 500},
-            {"SERVER": {"STUB": 500}},
-            {"STUB": 500 * 64},
-            500 * 64,
+            count,
+            count,
+            count,
+            {"STUB": count},
+            {"SERVER": {"STUB": count}},
+            {"STUB": count * 64},
+            count * 64,
         )
 
         def _status_pin(report: Any) -> tuple[Any, ...]:
@@ -2297,22 +2336,23 @@ def bench_status_aggregation() -> dict[str, Any]:
                 report.unmatched_bytes,
             )
 
-        assert len(sink) == 6, "every timed run must aggregate the status"
+        assert len(sink) == repeat + 1, "every timed run must aggregate the status"
         assert all(_status_pin(report) == expected_status for report in sink), (
             "status aggregation returned wrong content on a timed run"
         )
-        return {"ops": 500, "output_sha256": _output_sha256(list(expected_status)), **row}
+        return {"ops": count, "output_sha256": _output_sha256(list(expected_status)), **row}
 
 
 def bench_compile_cache() -> dict[str, Any]:
     """CompileCache put + get round-trip over 1000 entries."""
     from rebrew.compiler.cache import CompileCache
 
+    count = _sized(1000)
     with tempfile.TemporaryDirectory() as d:
         cc = CompileCache(Path(d) / "cache")
         try:
-            keys = [f"k{i}" for i in range(1000)]
-            blobs = [f"obj{i}".encode() * 32 for i in range(1000)]
+            keys = [f"k{i}" for i in range(count)]
+            blobs = [f"obj{i}".encode() * 32 for i in range(count)]
             for k, b in zip(keys, blobs, strict=True):
                 cc.put(k, b)
             # A disabled store (``_cache is None``) makes every ``get``
@@ -2327,7 +2367,8 @@ def bench_compile_cache() -> dict[str, Any]:
             def run() -> None:
                 sink.extend(cc.get(k) for k in keys)
 
-            row = measure(run, repeat=5)
+            repeat = _samples(5)
+            row = measure(run, repeat=repeat)
             # Exact bytes, not only presence: a ``get`` returning a
             # constant/truncated blob would pass ``is not None`` while
             # timing no cache read. Every timed ``get`` must be a hit:
@@ -2335,15 +2376,15 @@ def bench_compile_cache() -> dict[str, Any]:
             # per miss and the bytes check fails; a store serving from
             # an in-process memo instead of disk would also pass bytes,
             # so require the disk hit counter to account for all gets.
-            assert sink == blobs * 6, "compile cache returned wrong bytes"
-            assert cc.hits == 1000 * 6 and cc.misses == 0, (
+            assert sink == blobs * (repeat + 1), "compile cache returned wrong bytes"
+            assert cc.hits == len(keys) * (repeat + 1) and cc.misses == 0, (
                 f"compile cache hits={cc.hits} misses={cc.misses}; "
                 "timed gets must all read the disk store"
             )
             # ``sink == blobs * 6`` above is positional over the whole sink;
             # pin each run's slice too so a repeat drifting one key's blob
             # fails named as a timed repeat.
-            for run_index in range(6):
+            for run_index in range(repeat + 1):
                 chunk = sink[run_index * len(keys) : (run_index + 1) * len(keys)]
                 assert chunk == blobs, f"compile cache timed run {run_index} returned wrong bytes"
             return {
@@ -2379,11 +2420,12 @@ def bench_verify_cached() -> dict[str, Any]:
         clear_source_memo()
         clear_include_closure_memo()
 
+    count = _sized(500)
     with tempfile.TemporaryDirectory() as d:
         src_dir = Path(d) / "src"
         src_dir.mkdir()
         paths: list[Path] = []
-        for i in range(500):
+        for i in range(count):
             (src_dir / f"h_{i}.h").write_text(f"int g_{i};\n", encoding="utf-8")
             p = src_dir / f"f_{i}.c"
             p.write_text(
@@ -2397,7 +2439,7 @@ def bench_verify_cached() -> dict[str, Any]:
         # stats let the directory index cache, so cleared samples time
         # the same cold scan instead of decaying as the window lapses.
         aged_ns = time.time_ns() - 3_000_000_000
-        for fixture_path in (*paths, *(src_dir / f"h_{i}.h" for i in range(500)), src_dir):
+        for fixture_path in (*paths, *(src_dir / f"h_{i}.h" for i in range(count)), src_dir):
             os.utime(fixture_path, ns=(aged_ns, aged_ns))
         cfg = ProjectConfig(root=Path(d), compiler_includes=src_dir)
 
@@ -2408,16 +2450,17 @@ def bench_verify_cached() -> dict[str, Any]:
                 sink.append(source_hash(p))
                 sink.append(entry_headers_fp(cfg, p, "/O2"))
 
-        row = measure(run, repeat=5, reset=reset)
+        repeat = _samples(5)
+        row = measure(run, repeat=repeat, reset=reset)
         # Distinct per source, not merely non-empty: 500 copies of one hash
         # would pass ``all(sink)`` while every source after the first went
         # unread. Each run appends source hash then header fingerprint.
         # Every run (warm-up + 5 timed), not only the last: a shortcut
         # serving distinct hashes once then a constant would still pass a
         # last-run-only check while timing nothing.
-        assert len(sink) == len(paths) * 2 * 6, "every timed run must hash every source"
+        assert len(sink) == len(paths) * 2 * (repeat + 1), "every timed run must hash every source"
         assert all(sink), "verify_cached results must be non-empty hashes"
-        for run_index in range(6):
+        for run_index in range(repeat + 1):
             start = run_index * len(paths) * 2
             run_hashes = sink[start : start + len(paths) * 2 : 2]
             assert len(set(run_hashes)) == len(paths), (
@@ -2431,7 +2474,7 @@ def bench_verify_cached() -> dict[str, Any]:
         assert all(expected_fps) and len(set(expected_fps)) == len(paths), (
             "verify_cached header fingerprints must be non-empty and distinct per source"
         )
-        for run_index in range(6):
+        for run_index in range(repeat + 1):
             start = run_index * len(paths) * 2
             run_hashes = sink[start : start + len(paths) * 2 : 2]
             run_fps = sink[start + 1 : start + len(paths) * 2 : 2]
@@ -2487,20 +2530,21 @@ def bench_mutation_apply() -> dict[str, Any]:
     # mutated texts, so the parse-tree memo warm-up fills would serve
     # every timed parse as a hit while the GA's per-candidate cost
     # parses each candidate's evolved body cold.
-    row = measure(run, repeat=5, reset=clear_parse_tree_memo)
-    assert len(sink) == 200 * 6
+    repeat = _samples(5)
+    row = measure(run, repeat=repeat, reset=clear_parse_tree_memo)
+    assert len(sink) == 200 * (repeat + 1)
     # Every timed run (warm-up + 5 samples) must mutate: ``any`` over the
     # whole sink passes if only the warm-up mutated and timed runs returned
     # the source unchanged. Require a mutated majority per run and distinct
     # outputs overall (a constant-input shortcut repeats one output).
-    for run_index in range(6):
+    for run_index in range(repeat + 1):
         chunk = sink[run_index * 200 : (run_index + 1) * 200]
         assert sum(1 for out in chunk if out != src) > 100, (
             f"mutation_apply timed run {run_index} returned the source unchanged"
         )
     # Per timed run: pooled distinct outputs are satisfied by the warm-up
     # alone while timed runs repeat one output.
-    for run_index in range(1, 6):
+    for run_index in range(1, repeat + 1):
         chunk = sink[run_index * 200 : (run_index + 1) * 200]
         assert len(set(chunk)) > 10, f"mutate_code outputs are constant in timed run {run_index}"
     # Pin exact outputs: canned distinct strings pass the count checks
@@ -2508,7 +2552,7 @@ def bench_mutation_apply() -> dict[str, Any]:
     import hashlib
 
     _expected_mut = "2459927b889a14daa2d39761083aba97dea1c61ee4efe03e75b5304399b821b6"
-    for run_index in range(6):
+    for run_index in range(repeat + 1):
         chunk = sink[run_index * 200 : (run_index + 1) * 200]
         assert hashlib.sha256("\n".join(chunk).encode()).hexdigest() == _expected_mut, (
             f"mutation_apply timed run {run_index} returned wrong outputs"
@@ -2522,13 +2566,14 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
     from rebrew.metadata.data import save_data_metadata
     from rebrew.metadata.functions import save_metadata
 
+    count = _sized(100)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         _write_project_config(root)
         paths = []
         functions = {}
         data = {}
-        for i in range(100):
+        for i in range(count):
             path = root / f"f{i}.c"
             prefix = f"/* ADDRESS: SERVER 0x{0x10001000 + i * 64:x} */\n" if anchors else ""
             global_prefix = f"/* ADDRESS: SERVER 0x{0x10080000 + i * 4:x} */\n" if anchors else ""
@@ -2548,9 +2593,9 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
                 "size": 16,
                 "status": "STUB",
             }
-        for i in range(data_count):
+        for i in range(_sized(data_count)):
             data["SERVER", 0x10080000 + i * 4] = {
-                "file": f"f{i}.c" if i < 100 else "pool.c",
+                "file": f"f{i}.c" if i < count else "pool.c",
                 "name": f"g{i}",
                 "kind": "DATA",
                 "size": 4,
@@ -2571,12 +2616,12 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
                 for b in read_source_bindings(path, metadata_dir=root):
                     sink.append((b.va, b.name, frozenset({b.kind})))
 
-        row = measure(scan, reset=_clear_parse_caches)
-        # measure default repeat=7: warm-up + 7 timed = 8 runs.
-        # 100 paths x 2 bindings each (FUNCTION + DATA), first name = stem.
-        assert len(sink) == len(paths) * 2 * 8, "every timed run must bind every source"
+        repeat = _samples(7)
+        row = measure(scan, repeat=repeat, reset=_clear_parse_caches)
+        # Two bindings per path (FUNCTION + DATA), first name = stem.
+        assert len(sink) == len(paths) * 2 * (repeat + 1), "every timed run must bind every source"
         for i, path in enumerate(paths):
-            for run_index in range(8):
+            for run_index in range(repeat + 1):
                 base = run_index * len(paths) * 2 + i * 2
                 first, second = sink[base], sink[base + 1]
                 # Pin VA beside name/kind on every run: name-only checks
@@ -2610,7 +2655,8 @@ def _binding_tree(data_count: int, anchors: bool) -> dict[str, Any]:
         _run_hash = _output_sha256(_expected_bindings)
         _run_len = len(paths) * 2
         assert all(
-            _output_sha256(sink[k * _run_len : (k + 1) * _run_len]) == _run_hash for k in range(8)
+            _output_sha256(sink[k * _run_len : (k + 1) * _run_len]) == _run_hash
+            for k in range(repeat + 1)
         ), "binding timed run output differs from the fixture-decided bindings"
         return {"ops": len(paths), "output_sha256": _run_hash, **row}
 
@@ -2640,33 +2686,38 @@ def bench_source_purposes() -> dict[str, Any]:
         replace_source_metadata,
     )
 
+    count, repeat = _sized(100), _samples(7)
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         _write_project_config(root)
         definitions = [
             AssemblyProvenance(f"f{i}.c", f"f{i}", "SERVER", "a" * 64, "Reviewed original assembly")
-            for i in range(200)
+            for i in range(2 * count)
         ]
-        purposes = [SourceFilePurpose(f"support{i}.c", "SERVER", "link support") for i in range(20)]
+        purpose_count = _sized(20)
+        purposes = [
+            SourceFilePurpose(f"support{i}.c", "SERVER", "link support")
+            for i in range(purpose_count)
+        ]
         replace_source_metadata(root, definitions, purposes, expected_hash=None)
 
         sink: list[Any] = []
 
         def read() -> None:
-            for _ in range(100):
+            for _ in range(count):
                 clear_source_read_cache()
                 sink.append(load_source_files(root))
 
-        row = measure(read)
+        row = measure(read, repeat=repeat)
         # Exact content, not only the count: 20 placeholder purposes pass
         # ``len == 20`` while timing no store read. Compare file, module
         # and purpose of every entry on every read, after timing.
-        expected = [(f"support{i}.c", "SERVER", "link support") for i in range(20)]
-        assert len(sink) == 100 * 8, "every timed run must read the purposes"
+        expected = [(f"support{i}.c", "SERVER", "link support") for i in range(purpose_count)]
+        assert len(sink) == count * (repeat + 1), "every timed run must read the purposes"
         assert all([(p.file, p.module, p.purpose) for p in got] == expected for got in sink), (
             "source purposes returned wrong rows on a timed run"
         )
-        return {"ops": 100, "output_sha256": _output_sha256(expected), **row}
+        return {"ops": count, "output_sha256": _output_sha256(expected), **row}
 
 
 _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {

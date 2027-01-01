@@ -10,6 +10,7 @@ execute over generated text as well as arbitrary bytes.
 
 from __future__ import annotations
 
+import string
 from typing import TYPE_CHECKING
 
 from fuzz_harness import load_run_one_input
@@ -23,9 +24,13 @@ else:
     _run_one_input = load_run_one_input("fuzz_struct_recover")
 
 
-_IDENT = st.from_regex(r"\A[A-Za-z_][A-Za-z0-9_]{0,12}\Z", fullmatch=True)
-_DIGITS = st.from_regex(r"\A[0-9]{1,10}\Z", fullmatch=True)
-_HEX = st.from_regex(r"\A[0-9a-fA-F]{1,10}\Z", fullmatch=True)
+_IDENT = st.builds(
+    str.__add__,
+    st.sampled_from(string.ascii_letters + "_"),
+    st.text(string.ascii_letters + string.digits + "_", max_size=12),
+)
+_DIGITS = st.text(string.digits, min_size=1, max_size=10)
+_HEX = st.text(string.hexdigits, min_size=1, max_size=10)
 _PRIM = st.sampled_from(("int", "short", "char", "undefined4", "double"))
 _STMT = st.one_of(
     st.builds(lambda v, p: f"{p} *{v};", _IDENT, _PRIM),

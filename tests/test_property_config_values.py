@@ -70,9 +70,7 @@ _TOML_LIST = st.lists(_TOML_VALUE, max_size=5)
 _FIELD = "targets.g.external_ranges"
 
 
-@settings(max_examples=300, deadline=None)
-@given(st.one_of(st.none(), _TOML_LIST, _TOML_VALUE))
-def test_ranges_are_ordered_int_pairs_or_refuse_the_load(values: Any) -> None:  # type: ignore[misc]
+def _check_ranges_are_ordered_int_pairs_or_refuse_the_load(values: Any) -> None:  # type: ignore[misc]
     try:
         parsed = parse_va_ranges(values, _FIELD)
     except ConfigError:
@@ -98,9 +96,7 @@ def test_int_list_keeps_only_real_integers(values: list[Any]) -> None:  # type: 
     assert len(parsed) <= len(kept) + len(values)
 
 
-@settings(max_examples=300, deadline=None)
-@given(st.one_of(st.none(), _TOML_LIST, _TOML_VALUE))
-def test_defines_are_c_macro_names_or_refuse_the_load(values: Any) -> None:  # type: ignore[misc]
+def _check_defines_are_c_macro_names_or_refuse_the_load(values: Any) -> None:  # type: ignore[misc]
     try:
         parsed = parse_defines(values, _FIELD)
     except ConfigError:
@@ -111,6 +107,14 @@ def test_defines_are_c_macro_names_or_refuse_the_load(values: Any) -> None:  # t
     for name in parsed:
         assert DEFINE_NAME_RE.fullmatch(name), f"{name!r} is not a single argv token"
         assert name == name.strip() and name
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.one_of(st.none(), _TOML_LIST, _TOML_VALUE))
+def test_ranges_and_defines_parse_or_refuse_the_load(values: Any) -> None:
+    """Both list parsers over the same drawn value."""
+    _check_ranges_are_ordered_int_pairs_or_refuse_the_load(values)
+    _check_defines_are_c_macro_names_or_refuse_the_load(values)
 
 
 @settings(max_examples=300, deadline=None)

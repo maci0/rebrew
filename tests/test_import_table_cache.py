@@ -1,41 +1,46 @@
-"""Cross-process tests for persisted PE import tables."""
+"""Tests for persisted PE import tables."""
 
 import json
-import os
 import subprocess
 import sys
+from unittest.mock import patch
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 import pytest
 from bin_util import make_pe
 
+from rebrew.formats import import_table
+from rebrew.formats.binary_loader import cache_pe_layouts
+
 _WORKER = """
 import json, sys
 from pathlib import Path
 from rebrew.formats.binary_loader import cache_pe_layouts
 from rebrew.formats.import_table import read_imports
-if sys.argv[2] == "scoped":
-    cache_pe_layouts()
+cache_pe_layouts()
 records = read_imports(Path(sys.argv[1]))
 print(json.dumps(["lief" in sys.modules, records]))
 """
 
 
-def _read(
-    tmp_path: Path, binary: Path, scope: str = "scoped"
-) -> tuple[bool, list[dict[str, object]] | None]:
-    proc = subprocess.run(
-        [sys.executable, "-c", _WORKER, str(binary), scope],
-        env={**os.environ, "XDG_CACHE_HOME": str(tmp_path / "cache")},
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    imported, records = json.loads(proc.stdout)
-    assert isinstance(imported, bool) and (records is None or isinstance(records, list))
-    return imported, records
+@pytest.fixture(autouse=True)
+def _own_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+
+def _read(binary: Path, scope: str = "scoped") -> tuple[bool, list[dict[str, object]] | None]:
+    """Whether a process without an in-memory table parsed the image, and its records."""
+    with (
+        patch.object(import_table, "_imports_cache", {}),
+        patch.object(import_table, "_parse_imports", wraps=import_table._parse_imports) as parse,
+    ):
+        if scope == "scoped":
+            with cache_pe_layouts():
+                records = import_table.read_imports(binary)
+        else:
+            records = import_table.read_imports(binary)
+    return parse.called, json.loads(json.dumps(records))
 
 
 def _entries(tmp_path: Path) -> list[Path]:
@@ -56,20 +61,25 @@ def _write(path: Path, names: list[str]) -> Path:
 class TestStoredImports:
     def test_a_warm_read_skips_lief(self, tmp_path: Path) -> None:
         binary = _write(tmp_path / "game.exe", ["GetVersion", "HeapCreate"])
-        imported, cold = _read(tmp_path, binary)
-        assert imported
+        parsed, cold = _read(binary)
+        assert parsed
         assert _names(cold) == ["GetVersion", "HeapCreate"]
         assert len(_entries(tmp_path)) == 1
-        imported, warm = _read(tmp_path, binary)
-        assert not imported
-        assert warm == cold
+        proc = subprocess.run(
+            [sys.executable, "-c", _WORKER, str(binary)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert json.loads(proc.stdout) == [False, cold]
 
     def test_a_changed_image_reparses(self, tmp_path: Path) -> None:
         binary = _write(tmp_path / "game.exe", ["GetVersion"])
-        _read(tmp_path, binary)
+        _read(binary)
         _write(binary, ["HeapCreate"])
-        imported, records = _read(tmp_path, binary)
-        assert imported
+        parsed, records = _read(binary)
+        assert parsed
         assert _names(records) == ["HeapCreate"]
 
     @pytest.mark.parametrize(
@@ -85,39 +95,39 @@ class TestStoredImports:
         self, tmp_path: Path, damage: Callable[[bytes], bytes]
     ) -> None:
         binary = _write(tmp_path / "game.exe", ["GetVersion"])
-        _imported, cold = _read(tmp_path, binary)
+        _parsed, cold = _read(binary)
         (entry,) = _entries(tmp_path)
         entry.chmod(0o600)
         entry.write_bytes(damage(entry.read_bytes()))
-        imported, records = _read(tmp_path, binary)
-        assert imported
+        parsed, records = _read(binary)
+        assert parsed
         assert records == cold
 
     def test_a_foreign_key_reparses(self, tmp_path: Path) -> None:
         import hashlib
 
         binary = _write(tmp_path / "game.exe", ["GetVersion"])
-        _read(tmp_path, binary)
+        _read(binary)
         (entry,) = _entries(tmp_path)
         key, records = json.loads(entry.read_bytes()[32:])
         records[0]["name"] = "Forged"
         payload = json.dumps([[*key[:-1], "other-source"], records]).encode()
         entry.chmod(0o600)
         entry.write_bytes(hashlib.sha256(payload).digest() + payload)
-        imported, fresh = _read(tmp_path, binary)
-        assert imported
+        parsed, fresh = _read(binary)
+        assert parsed
         assert _names(fresh) == ["GetVersion"]
 
     def test_unscoped_reads_store_nothing(self, tmp_path: Path) -> None:
         binary = _write(tmp_path / "game.exe", ["GetVersion"])
-        imported, records = _read(tmp_path, binary, scope="unscoped")
-        assert imported and records
+        parsed, records = _read(binary, scope="unscoped")
+        assert parsed and records
         assert _entries(tmp_path) == []
 
     def test_a_non_pe_file_is_not_stored(self, tmp_path: Path) -> None:
         binary = tmp_path / "notes.txt"
         binary.write_bytes(b"plain text")
-        _imported, records = _read(tmp_path, binary)
+        _parsed, records = _read(binary)
         assert records is None
         assert _entries(tmp_path) == []
 
@@ -127,10 +137,6 @@ class TestStoredImportsInProcess:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The table stored under image A's digest comes from A's bytes."""
-        import rebrew.formats.import_table as import_table
-        from rebrew.formats.binary_loader import cache_pe_layouts
-
-        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
         binary = _write(tmp_path / "game.exe", ["GetVersion"])
         parse = import_table._parse_imports
 
@@ -148,9 +154,6 @@ class TestStoredImportsInProcess:
     def test_an_unusable_cache_home_still_reads_the_table(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import rebrew.formats.import_table as import_table
-        from rebrew.formats.binary_loader import cache_pe_layouts
-
         def no_home() -> Path:
             raise OSError("no cache home")
 

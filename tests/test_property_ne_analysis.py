@@ -98,9 +98,7 @@ def _ne_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return tmp_path_factory.mktemp("ne_analysis_fuzz")
 
 
-@settings(max_examples=200, deadline=None)
-@given(_ne_image_bytes())
-def test_ne_image_geometry_or_parse_error(_ne_dir: Path, blob: bytes) -> None:
+def _check_ne_image_geometry_or_parse_error(_ne_dir: Path, blob: bytes) -> None:
     """Fuzz: linker-shaped NE with forged fixups.  Either ``NeImage``
     refuses with ``NeParseError``, or every accepted segment lies inside
     the file and ``seg_bytes`` returns exactly the stored slice."""
@@ -121,9 +119,7 @@ def test_ne_image_geometry_or_parse_error(_ne_dir: Path, blob: bytes) -> None:
         assert image.seg_bytes(index) == blob[off : off + length]
 
 
-@settings(max_examples=200, deadline=None)
-@given(_ne_image_bytes())
-def test_ne_fixups_stay_inside_following_region(_ne_dir: Path, blob: bytes) -> None:
+def _check_ne_fixups_stay_inside_following_region(_ne_dir: Path, blob: bytes) -> None:
     """Fuzz: every fixup block ``NeImage.fixups`` returns is complete —
     its records sit after the segment, before the next on-disk segment,
     and the census only ever reports records that were read."""
@@ -153,6 +149,14 @@ def test_ne_fixups_stay_inside_following_region(_ne_dir: Path, blob: bytes) -> N
         addr_hist, reloc_hist = relocation_census(image)
         assert all(v > 0 for v in addr_hist.values())
         assert all(v > 0 for v in reloc_hist.values())
+
+
+@settings(max_examples=200, deadline=None)
+@given(_ne_image_bytes())
+def test_generated_ne_images(_ne_dir: Path, blob: bytes) -> None:
+    """Geometry and fixups of the same drawn image."""
+    _check_ne_image_geometry_or_parse_error(_ne_dir, blob)
+    _check_ne_fixups_stay_inside_following_region(_ne_dir, blob)
 
 
 @settings(max_examples=300, deadline=None)

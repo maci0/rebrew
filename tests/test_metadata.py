@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from python_server import run_python
 from source_util import write_source, write_store_fixture
 
 from rebrew.metadata.document import parse_metadata_key as _parse_key
@@ -1428,22 +1429,21 @@ class TestStatusCasePolicy:
 # ---------------------------------------------------------------------------
 
 
-def _write_statuses_child(metadata_dir: str, worker_id: int, count: int) -> None:
-    """Child-process worker: promote *count* unique VAs for *worker_id*.
+#: Promotes *count* addresses of its own for worker *worker*.
+_WRITE_STATUSES = """\
+import sys
+from pathlib import Path
+from rebrew.metadata.functions import update_statuses_batch
 
-    Module-level so multiprocessing can import it under the spawn context.
-    """
-    from rebrew.metadata.functions import update_statuses_batch
-
-    updates = [
-        {
-            "module": "T",
-            "va": 0x1000 + worker_id * count + i,
-            "new_status": "EXACT",
-        }
+worker, count = int(sys.argv[2]), int(sys.argv[3])
+update_statuses_batch(
+    Path(sys.argv[1]),
+    [
+        {"module": "T", "va": 0x1000 + worker * count + i, "new_status": "EXACT"}
         for i in range(count)
-    ]
-    update_statuses_batch(Path(metadata_dir), updates)
+    ],
+)
+"""
 
 
 class TestCrossProcessMetadataLock:
@@ -1455,23 +1455,18 @@ class TestCrossProcessMetadataLock:
     """
 
     def test_concurrent_processes_do_not_lose_updates(self, tmp_path: Path) -> None:
-        import multiprocessing as mp
+        from concurrent.futures import ThreadPoolExecutor
 
-        ctx = mp.get_context("spawn")
-        procs = [
-            ctx.Process(target=_write_statuses_child, args=(str(tmp_path), w, 20)) for w in range(4)
-        ]
-        for p in procs:
-            p.start()
-        for p in procs:
-            p.join(timeout=90)
-            if p.is_alive():
-                # A wedged worker must not outlive the test writing to
-                # tmp_path (and hang interpreter exit); kill it, then fail.
-                p.terminate()
-                p.join(timeout=10)
-            assert not p.is_alive(), "worker did not finish within 90s"
-            assert p.exitcode == 0, f"worker exited {p.exitcode}"
+        def child(worker: int) -> None:
+            run_python(
+                ["-c", _WRITE_STATUSES, str(tmp_path), str(worker), "20"],
+                preload=["rebrew.metadata.functions"],
+                timeout=90,
+                check=True,
+            )
+
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(child, range(4)))
 
         md = load_metadata(tmp_path)
         for w in range(4):

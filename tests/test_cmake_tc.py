@@ -984,7 +984,7 @@ def test_generated_toolchain_builds_with_only_umbrella_executable(
     drivers.mkdir()
     driver = drivers / "rebrew"
     driver.write_text(
-        f"#!{sys.executable}\n"
+        f"#!{sys.executable} -IS\n"
         "import json, os, sys\n"
         "from pathlib import Path\n"
         "assert sys.argv[1:3] == ['build', 'driver'] and sys.argv[4] == '--', sys.argv\n"

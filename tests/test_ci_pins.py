@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from suite_probe import probe_run
 
 from tools import require_extras
 
@@ -4989,6 +4990,8 @@ class TestCiPins:
         assert pytest_ini["addopts"] == [
             "-rs",
             "-p",
+            "fork_workers",
+            "-p",
             "pytest_ansi_env",
             "-p",
             "source_util",
@@ -4998,6 +5001,10 @@ class TestCiPins:
             "reply_paths",
             "-p",
             "hypothesis_profile",
+            "-p",
+            "collect_inventory",
+            "-p",
+            "everyday",
         ]
 
     def test_coverage_floor_matches_pyproject(self) -> None:
@@ -5010,48 +5017,18 @@ class TestCiPins:
         ini = _pyproject()
         assert int(m.group(1)) == ini["tool"]["slipcover"]["fail_under"]
 
-    def test_bare_pytest_survives_force_color(self) -> None:
-        """Regression: FORCE_COLOR alone used to break --version / skills show."""
-        env = {
-            **os.environ,
-            "FORCE_COLOR": "1",
-            "GITHUB_ACTIONS": "true",
-        }
-        # Drop recipe-level guards so only the pytest plugin can save us.
-        for key in ("NO_COLOR", "TERM", "_TYPER_FORCE_DISABLE_TERMINAL"):
-            env.pop(key, None)
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "tests/test_main.py::TestUmbrellaCli::test_version_matches_module",
-                "tests/test_skills.py::TestCLISkillsShow::test_show_unknown_skill_fails",
-                "-q",
-                "--tb=line",
-                "-p",
-                "no:xdist",
-                "-p",
-                "no:slipcover",
-                "-p",
-                "no:cacheprovider",
-            ],
-            cwd=ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            # 180, not 60: this spawns a second `uv run` + pytest, so a cold
-            # interpreter, an unfrozen uv cache, or a loaded runner (the outer
-            # suite runs this alongside the other subprocess tests) can push it
-            # past a minute although it finishes in seconds when warm. The
-            # old budget turned that into a TimeoutExpired that reads as a
-            # FORCE_COLOR regression instead of a slow machine.
-            timeout=180,
-            check=False,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
+    def test_bare_pytest_survives_force_color(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
+        """Regression: FORCE_COLOR alone used to break --version / skills show.
+
+        The probe run drops the recipe-level guards, so only the pytest plugin can save it.
+        """
+        run = probe_run(tmp_path_factory)
+        assert {
+            "test_version_is_one_word",
+            "test_unknown_skill_is_plain",
+        } <= set(run.passed), run.stdout + run.stderr
 
     def test_package_job_inlines_no_python(self) -> None:
         """Python in a `run:` block is a shell string with an exit code and no
@@ -6659,11 +6636,17 @@ unshare() {
             "mute the check instead of asking for the group to be installed"
         )
 
-    def test_pre_push_pytest_hook_runs_make_test(self) -> None:
-        """Pre-push must hit ``ensure-nasm``; a bare pytest skips asm tests CI runs."""
+    def test_pre_push_pytest_hook_runs_every_test(self) -> None:
+        """Pre-push must hit ``ensure-nasm``; a bare pytest skips asm tests CI runs.
+
+        ``make test`` leaves out the costly tests, so the hook runs ``make test-all``.
+        """
         text = _pre_commit_config_text()
         hook = text.split("- id: pytest\n", 1)[1].split("- id:", 1)[0]
-        assert re.search(r"(?m)\bexec make --no-print-directory test'\s*$", hook)
+        assert re.search(r"(?m)\bexec make --no-print-directory test-all'\s*$", hook)
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        assert "\ntest-all:\n\t@$(MAKE) --no-print-directory test EVERYDAY=\n" in makefile
+        assert "tests/test_platforms.py $(EVERYDAY) -v" in makefile
         assert 'unset "$name"' in hook
         assert "git rev-parse --local-env-vars" in hook
         assert "stages: [pre-push]" in hook

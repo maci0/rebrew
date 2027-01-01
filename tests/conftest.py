@@ -42,9 +42,38 @@ def _undo_with_copies(self: pytest.MonkeyPatch) -> None:
     for key, fake in fakes:
         if isinstance(fake, plain) or fake is real[key]:
             continue
-        for module_name, module in list(sys.modules.items()):
-            if module_name.partition(".")[0] == "rebrew" and vars(module).get(key[1]) is fake:
-                setattr(module, key[1], real[key])
+        name = key[1]
+        for namespace in _namespaces_with(name):
+            if namespace.get(name) is fake:
+                namespace[name] = real[key]
+
+
+_modules: list[dict[str, Any]] = []
+_modules_key: tuple[int, str, int] = (0, "", 0)
+_named: dict[str, list[dict[str, Any]]] = {}
+
+
+def _namespaces_with(name: str) -> list[dict[str, Any]]:
+    """The loaded rebrew modules' namespaces that have *name*, looked up again only after an import.
+
+    An import appends to ``sys.modules``, so its length and last entry change; walking all
+    2,000 entries after every test took an eighth of the suite's CPU time.
+    """
+    global _modules, _modules_key
+    last = next(reversed(sys.modules))
+    key = (len(sys.modules), last, id(sys.modules[last]))
+    if key != _modules_key:
+        _modules = [
+            vars(module)
+            for name, module in list(sys.modules.items())
+            if name.partition(".")[0] == "rebrew"
+        ]
+        _modules_key = key
+        _named.clear()
+    found = _named.get(name)
+    if found is None:
+        found = _named[name] = [namespace for namespace in _modules if name in namespace]
+    return found
 
 
 pytest.MonkeyPatch.undo = _undo_with_copies

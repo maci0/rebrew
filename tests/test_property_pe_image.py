@@ -65,9 +65,7 @@ def test_seed_fixture_parses_to_its_known_shape() -> None:
     assert pe["header_size"] == 416
 
 
-@settings(max_examples=200, deadline=None)
-@given(_mutated_image())
-def test_parse_pe_mutated_fixture_is_self_consistent(blob: bytes) -> None:  # type: ignore[misc]
+def _check_parse_pe_mutated_fixture_is_self_consistent(blob: bytes) -> None:  # type: ignore[misc]
     parsed = _parse(blob)
     event("parsed" if parsed is not None else "rejected")
     if parsed is None:
@@ -104,9 +102,7 @@ def test_parse_pe_mutated_fixture_is_self_consistent(blob: bytes) -> None:  # ty
     assert pe["reloc_va"] is None or isinstance(pe["reloc_va"], int)
 
 
-@settings(max_examples=200, deadline=None)
-@given(_mutated_image())
-def test_derive_link_options_is_deterministic_and_flag_shaped(blob: bytes) -> None:  # type: ignore[misc]
+def _check_derive_link_options_is_deterministic_and_flag_shaped(blob: bytes) -> None:  # type: ignore[misc]
     parsed = _parse(blob)
     if parsed is None:
         return
@@ -116,6 +112,14 @@ def test_derive_link_options_is_deterministic_and_flag_shaped(blob: bytes) -> No
     assert link_toml.startswith("[link]\n")
     assert link_toml.endswith("\n")
     assert derive_link_options(parsed[3]) == (options, link_toml)
+
+
+@settings(max_examples=200, deadline=None)
+@given(_mutated_image())
+def test_mutated_fixture_parses_and_derives_link_options(blob: bytes) -> None:
+    """Geometry and link options of the same mutated image."""
+    _check_parse_pe_mutated_fixture_is_self_consistent(blob)
+    _check_derive_link_options_is_deterministic_and_flag_shaped(blob)
 
 
 @settings(max_examples=200, deadline=None)

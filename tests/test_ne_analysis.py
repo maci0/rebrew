@@ -103,12 +103,14 @@ class TestNeComparison:
 
     @pytest.mark.parametrize(
         "length",
-        [16 * 1024 * 1024 - 1, 16 * 1024 * 1024, 16 * 1024 * 1024 + 1, 32 * 1024 * 1024 + 7],
+        [4096 - 1, 4096, 4096 + 1, 2 * 4096 + 7],
     )
-    def test_same_byte_count_matches_scalar_across_chunk_seams(self, length: int) -> None:
+    def test_same_byte_count_matches_scalar_across_chunk_seams(
+        self, length: int, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Chunked lanes agree with the scalar count at every seam.
 
-        ``same_byte_count`` counts in 16 MiB chunks; a seam
+        ``same_byte_count`` counts in 16 MiB chunks, 4 KiB here; a seam
         off-by-one (``range(0, n, _SAME_BYTE_CHUNK)`` with a short final
         chunk) would double-count or drop the boundary lane.  Flips
         sit on the seam lanes themselves so either drift changes
@@ -118,10 +120,11 @@ class TestNeComparison:
 
         from rebrew.utils import same_byte_count
 
+        monkeypatch.setattr("rebrew.utils._SAME_BYTE_CHUNK", 4096)
         rng = random.Random(1)
         left = rng.randbytes(length)
         right = bytearray(left)
-        flipped = {i for i in (0, 16 * 1024 * 1024 - 1, length - 1) if 0 <= i < length}
+        flipped = {i for i in (0, 4096 - 1, length - 1) if 0 <= i < length}
         for i in flipped:
             right[i] ^= 0xFF
         # ``right`` differs from ``left`` at exactly ``flipped`` (XOR 0xFF

@@ -1352,8 +1352,7 @@ class TestLiefStaysQuiet:
         ],
     )
     def test_first_parse_prints_no_lief_warning(self, tmp_path: Path, call: str) -> None:
-        import subprocess
-        import sys
+        from python_server import run_python
 
         stub = make_pe_stub(tmp_path / "stub.exe")
         script = tmp_path / "parse.py"
@@ -1361,8 +1360,6 @@ class TestLiefStaysQuiet:
             f"from pathlib import Path\nfrom rebrew.errors import RebrewError\np = Path({str(stub)!r})\ntry:\n    {call}\nexcept (RebrewError, ValueError):\n    pass\n",
             encoding="utf-8",
         )
-        out = subprocess.run(
-            [sys.executable, str(script)], capture_output=True, text=True, timeout=60, check=False
-        )
+        out = run_python([str(script)], preload=("lief", "rebrew.errors"), timeout=60)
         assert out.returncode == 0, out.stderr
         assert "SizeOfOptionalHeader" not in out.stderr, out.stderr

@@ -86,6 +86,14 @@ CASES = (
 )
 
 
+#: Divides the input sizes below. Tests raise it; pinned digests hold only at 1.
+SHRINK = 1
+
+
+def _sized(count: int) -> int:
+    return count // SHRINK
+
+
 def workload(case: str, root: Path) -> Callable[[], Any]:
     """Prepare deterministic inputs outside the timed region."""
     from rebrew.c_syntax import parser as c_parser
@@ -94,7 +102,7 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
     from rebrew.metadata.data import save_data_metadata
     from rebrew.metadata.functions import save_metadata
 
-    functions = "".join(f"int f{i}(int x) {{ return x + {i}; }}\n" for i in range(500))
+    functions = "".join(f"int f{i}(int x) {{ return x + {i}; }}\n" for i in range(_sized(500)))
     if case == "parse_cache":
         # Distinct source per iteration (index in a comment) so the
         # per-thread parse memo never hits within one run: this workload
@@ -104,7 +112,7 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
         # does not time the memo filled by the previous run; without it
         # the second run reads ~0.0001s against ~0.5s cold.  Output is a
         # sink list of child counts.
-        sources = [(f"/* {i} */\n" + functions).encode() for i in range(200)]
+        sources = [(f"/* {i} */\n" + functions).encode() for i in range(_sized(200))]
 
         def run_parse() -> Any:
             c_parser.clear_parse_caches()
@@ -112,7 +120,9 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
 
         return run_parse
     if case == "signature_walk":
-        source = "".join(f"int g{i}[4] = {{1, 2, 3, 4}};\n" for i in range(1000)) + functions
+        source = (
+            "".join(f"int g{i}[4] = {{1, 2, 3, 4}};\n" for i in range(_sized(1000))) + functions
+        )
         # Distinct source per call: function_signatures memoizes per source,
         # so repeating one source timed the memo after the first call.
         variants = [f"/* {i} */\n" + source for i in range(5)]
@@ -139,7 +149,7 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
         return run_mask
     if case == "variable_text":
         locals_ = "".join(f'int v{i} = {i}; const char *s{i} = "hello";\n' for i in range(20))
-        source = "".join(f"int g{i}; void f{i}(void) {{ {locals_} }}\n" for i in range(100))
+        source = "".join(f"int g{i}; void f{i}(void) {{ {locals_} }}\n" for i in range(_sized(100)))
         variants = [f"/* {i} */\n" + source for i in range(5)]
 
         def run_variable_text() -> Any:
@@ -152,7 +162,7 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
         source = "".join(
             f"/* ADDRESS: S 0x{0x1000 + i * 16:x} */\n/* {'comment ' * 60}\n */\n"
             f'int f{i}(void) {{ const char *s = "/* not a comment */"; return {i}; }}\n'
-            for i in range(200)
+            for i in range(_sized(200))
         )
         variants = [f"/* {i} */\n" + source for i in range(5)]
 
@@ -163,12 +173,14 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
 
         return run_anchor
     if case == "data_bindings":
-        base = "".join(f"/* ADDRESS: S 0x{0x8000 + i * 4:x} */\nint g{i};\n" for i in range(1000))
+        base = "".join(
+            f"/* ADDRESS: S 0x{0x8000 + i * 4:x} */\nint g{i};\n" for i in range(_sized(1000))
+        )
         save_data_metadata(
             root,
             {
                 ("S", 0x8000 + i * 4): {"name": f"g{i}", "file": "many.c", "size": 4}
-                for i in range(1000)
+                for i in range(_sized(1000))
             },
             expected_hash=None,
         )
@@ -187,7 +199,7 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
             root,
             {
                 ("S", 0x1000 + i * 16): {"name": f"f{i}", "file": "many.c", "size": 8}
-                for i in range(500)
+                for i in range(_sized(500))
             },
         )
         variants = [f"/* {i} */\n" + functions for i in range(5)]
@@ -199,7 +211,9 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
 
         return run_proto
     if case == "variable_lines":
-        source = "".join(f"/* {'padding ' * 10} */\nextern int g{i};\n" for i in range(3000))
+        source = "".join(
+            f"/* {'padding ' * 10} */\nextern int g{i};\n" for i in range(_sized(3000))
+        )
         variants = [f"/* {i} */\n" + source for i in range(5)]
 
         def run_variable_lines() -> Any:
@@ -210,7 +224,7 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
     if case == "asm_tokens":
         source = "".join(
             f"int f{i}(void) {{ __asm {{ mov eax, g\n add eax, 1\n }} return 0; }}\n"
-            for i in range(300)
+            for i in range(_sized(300))
         )
         variants = [f"/* {i} */\n" + source for i in range(5)]
 
@@ -221,7 +235,7 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
         return run_asm
     if case == "pointer_names":
         params = ", ".join(f"int p{i}" for i in range(20))
-        source = "".join(f"extern int (*callback{i})({params});\n" for i in range(300))
+        source = "".join(f"extern int (*callback{i})({params});\n" for i in range(_sized(300)))
         variants = [f"/* {i} */\n" + source for i in range(5)]
 
         def run_pointer() -> Any:
@@ -233,7 +247,9 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
         from rebrew.source.paths import rebase_includes
 
         (root / "local.h").write_text("int provider;\n", encoding="utf-8")
-        source = '#include "local.h"\nint table[] = {' + ",".join(map(str, range(5000))) + "};\n"
+        source = (
+            '#include "local.h"\nint table[] = {' + ",".join(map(str, range(_sized(5000)))) + "};\n"
+        )
         variants = [f"/* {i} */\n" + source for i in range(5)]
 
         def run_include() -> Any:
@@ -249,7 +265,7 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
         from rebrew.c_syntax.type_metadata import struct_definition_names
 
         source = "typedef struct ITEM { int value; } Item;\nint table[] = {"
-        source += ",".join(map(str, range(5000))) + "};\n"
+        source += ",".join(map(str, range(_sized(5000)))) + "};\n"
         variants = [f"/* {i} */\n" + source for i in range(5)]
 
         def run_struct() -> Any:
@@ -276,7 +292,7 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
             "/* "
             + " ".join(names)
             + " */\n"
-            + "".join(f"int f{i}(void) {{ return {i}; }}\n" for i in range(200)),
+            + "".join(f"int f{i}(void) {{ return {i}; }}\n" for i in range(_sized(200))),
             encoding="utf-8",
         )
 

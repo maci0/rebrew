@@ -201,8 +201,8 @@ def _scalar_dispatch_targets(
     fmt = {2: "<H", 4: "<I", 8: "<Q"}[ptr_size]
     return [
         val
-        for off in range(0, len(raw) - ptr_size + 1, ptr_size)
-        if _TEXT_VA <= (val := struct.unpack_from(fmt, raw, off)[0]) < _TEXT_VA + _TEXT_SIZE
+        for (val,) in struct.iter_unpack(fmt, raw[: len(raw) // ptr_size * ptr_size])
+        if _TEXT_VA <= val < _TEXT_VA + _TEXT_SIZE
     ]
 
 
@@ -310,9 +310,7 @@ class TestDispatchScanLargeLanes:
         assert got == [0x10, 0x20]
 
 
-@settings(max_examples=200, deadline=None)
-@given(dispatch_image())
-def test_dispatch_tables_shape_invariants(image: tuple[bytes, dict[str, dict[str, Any]]]) -> None:  # type: ignore[misc]
+def _check_dispatch_tables_shape_invariants(image: tuple[bytes, dict[str, dict[str, Any]]]) -> None:  # type: ignore[misc]
     """Every reported table is a real run of pointers into ``.text``."""
     data, sections = image
     tables = find_dispatch_tables(data, sections, {}, min_entries=1)
@@ -333,9 +331,7 @@ def test_dispatch_tables_shape_invariants(image: tuple[bytes, dict[str, dict[str
             assert entry.name == "" and entry.status == "", "no known_functions map was passed"
 
 
-@settings(max_examples=150, deadline=None)
-@given(dispatch_image())
-def test_dispatch_tables_repeat_scan_is_identical(  # type: ignore[misc]
+def _check_dispatch_tables_repeat_scan_is_identical(  # type: ignore[misc]
     image: tuple[bytes, dict[str, dict[str, Any]]],
 ) -> None:
     """A second scan of the same bytes reports the same tables (pure function)."""
@@ -343,6 +339,14 @@ def test_dispatch_tables_repeat_scan_is_identical(  # type: ignore[misc]
     first = find_dispatch_tables(data, sections, {}, min_entries=2)
     second = find_dispatch_tables(data, sections, {}, min_entries=2)
     assert [t.to_dict() for t in first] == [t.to_dict() for t in second]
+
+
+@settings(max_examples=200, deadline=None)
+@given(dispatch_image())
+def test_generated_dispatch_tables(image: tuple[bytes, dict[str, dict[str, Any]]]) -> None:
+    """Shape and stability of the scan of the same drawn image."""
+    _check_dispatch_tables_shape_invariants(image)
+    _check_dispatch_tables_repeat_scan_is_identical(image)
 
 
 @settings(max_examples=150, deadline=None)
@@ -429,9 +433,7 @@ def bss_scan(draw: st.DrawFn) -> tuple[ScanResult, dict[str, dict[str, Any]]]:  
     return scan, sections
 
 
-@settings(max_examples=200, deadline=None)
-@given(bss_scan())
-def test_bss_report_invariants(scanned: tuple[ScanResult, dict[str, dict[str, Any]]]) -> None:  # type: ignore[misc]
+def _check_bss_report_invariants(scanned: tuple[ScanResult, dict[str, dict[str, Any]]]) -> None:  # type: ignore[misc]
     scan, sections = scanned
     bss_va = sections[".bss"]["va"]
     bss_size = sections[".bss"]["size"]
@@ -457,13 +459,19 @@ def test_bss_report_invariants(scanned: tuple[ScanResult, dict[str, dict[str, An
     assert report.to_dict()["summary"]["total_gap_bytes"] == sum(g.size for g in report.gaps)
 
 
-@settings(max_examples=100, deadline=None)
-@given(bss_scan())
-def test_bss_report_is_stable(scanned: tuple[ScanResult, dict[str, dict[str, Any]]]) -> None:  # type: ignore[misc]
+def _check_bss_report_is_stable(scanned: tuple[ScanResult, dict[str, dict[str, Any]]]) -> None:  # type: ignore[misc]
     scan, sections = scanned
     first = verify_bss_layout(scan, sections).to_dict()
     second = verify_bss_layout(scan, sections).to_dict()
     assert first == second
+
+
+@settings(max_examples=200, deadline=None)
+@given(bss_scan())
+def test_generated_bss_reports(scanned: tuple[ScanResult, dict[str, dict[str, Any]]]) -> None:
+    """Shape and stability of the report on the same drawn scan."""
+    _check_bss_report_invariants(scanned)
+    _check_bss_report_is_stable(scanned)
 
 
 # ---------------------------------------------------------------------------

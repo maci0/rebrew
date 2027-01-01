@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
+lazy import subprocess
 lazy from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
+from python_server import CLI, run_python
 from session_cache import build_once
 from typer_command_cache import cached_command, fresh_runner
 
@@ -381,14 +382,8 @@ def test_console_help_takes_priority_over_invalid_arguments(
         assert "\x1b[" not in captured.out, args
         assert not captured.err, (args, captured.err)
 
-    # Real subprocess smoke check for `python -m rebrew.app.main` entry point.
-    result = subprocess.run(
-        [sys.executable, "-m", "rebrew.app.main", "--bad", "-h"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
+    # Real process smoke check for `python -m rebrew.app.main` entry point.
+    result = run_python(["-m", "rebrew.app.main", "--bad", "-h"], preload=CLI)
     assert result.returncode == 0, result.stderr
     assert "Usage:" in result.stdout
     assert "\x1b[" not in result.stdout
@@ -872,14 +867,8 @@ def test_fast_dispatch_warnings_once_and_force_color_off(tmp_path: Path) -> None
 
     def _run(extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         env = {**os.environ, **extra_env}
-        return subprocess.run(
-            [sys.executable, "-m", "rebrew.app.main", "status", "--json"],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            cwd=tmp_path,
-            env=env,
-            check=False,
+        return run_python(
+            ["-m", "rebrew.app.main", "status", "--json"], preload=CLI, cwd=tmp_path, env=env
         )
 
     result = _run({})
@@ -1014,14 +1003,8 @@ def test_fast_dispatch_log_lines_use_cli_formatter(tmp_path: Path) -> None:
     )
     env = dict(os.environ)
     env["REBREW_LOG_LEVEL"] = "DEBUG"
-    result = subprocess.run(
-        [sys.executable, "-m", "rebrew.app.main", "status", "--json"],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        cwd=tmp_path,
-        env=env,
-        check=False,
+    result = run_python(
+        ["-m", "rebrew.app.main", "status", "--json"], preload=CLI, cwd=tmp_path, env=env
     )
     assert result.returncode == 0, result.stderr
     json.loads(result.stdout)

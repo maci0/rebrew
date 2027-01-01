@@ -2465,7 +2465,7 @@ class TestServeSessionsChildGroupCleanup:
 
 class TestServeSessionsAcceptThread:
     def test_command_failure_joins_accept_thread_and_closes_pool(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         """A child that cannot start must not leave the accept thread running."""
         import threading
@@ -2495,6 +2495,8 @@ class TestServeSessionsAcceptThread:
             unshare.serve_sessions([str(Path("no-such-command"))], workers=1)
         assert joined, "accept thread was never joined"
         assert closed == [True]
+        # The shutdown ends the accept loop; it used to retry until the join timed out.
+        assert "accept failed" not in caplog.text
 
     def test_failed_accept_start_still_closes_pool_and_tempdir(
         self, monkeypatch: pytest.MonkeyPatch

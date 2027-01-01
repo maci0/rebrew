@@ -146,6 +146,8 @@ pythonpath = ["src", ".", "tests"]
 addopts = [
     "-rs",
     "-p",
+    "fork_workers",
+    "-p",
     "pytest_ansi_env",
     "-p",
     "source_util",
@@ -155,6 +157,10 @@ addopts = [
     "reply_paths",
     "-p",
     "hypothesis_profile",
+    "-p",
+    "collect_inventory",
+    "-p",
+    "everyday",
 ]
 filterwarnings = [
     # LIEF C extension emits enum RuntimeWarnings when parsing minimal stubs
@@ -1328,6 +1334,9 @@ include = [
     "tests/fuzz_metadata_doc.py",
     "tests/fuzz_project_archive.py",
     "tests/hash_seeds.py",
+    "tests/everyday.py",
+    "tests/python_server.py",
+    "tests/suite_probe.py",
     "tests/fuzz_seeds.py",
     "tests/recompile_stub.py",
     "tests/session_cache.py",

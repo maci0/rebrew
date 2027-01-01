@@ -165,9 +165,7 @@ def test_ghidra_data_labels_reject_non_string_label(
         assert {gdl.va for gdl in labels.values()} == expected
 
 
-@settings(max_examples=200, deadline=None)
-@given(st.lists(_entry, max_size=8))
-def test_function_structure_survive_arbitrary_json(
+def _check_function_structure_survive_arbitrary_json(
     work_dir: Path, entries: list[dict[str, Any]]
 ) -> None:  # type: ignore[misc]
     """Decodable entries are fully typed; unusable ones raise the documented ValueError."""
@@ -185,9 +183,7 @@ def test_function_structure_survive_arbitrary_json(
         assert isinstance(entry.name, str) and isinstance(entry.tool_name, str)
 
 
-@settings(max_examples=200, deadline=None)
-@given(st.lists(_entry, max_size=8))
-def test_function_entry_from_dict_types_hold(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
+def _check_function_entry_from_dict_types_hold(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
     """A dict that decodes at all produces a fully typed FunctionEntry.
 
     Type alone is vacuous here (as in ``GhidraDataLabel`` above): a
@@ -234,9 +230,7 @@ def test_function_entry_from_dict_keeps_valid_values() -> None:
     assert FunctionEntry.from_dict({"va": 1, "size": 2, "name": 123, "ghidra_name": "G"}).name == ""
 
 
-@settings(max_examples=200, deadline=None)
-@given(st.lists(_entry, max_size=8))
-def test_ghidra_data_label_from_dict_types_hold(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
+def _check_ghidra_data_label_from_dict_types_hold(entries: list[dict[str, Any]]) -> None:  # type: ignore[misc]
     """from_dict never raises, and coerces each field to its exact value.
 
     Type alone is vacuous here: a ``from_dict`` that always returned
@@ -261,6 +255,17 @@ def test_ghidra_data_label_from_dict_types_hold(entries: list[dict[str, Any]]) -
             state if isinstance(state, str) and state in GHIDRA_LABEL_STATES else "data"
         )
         assert gdl.state == expected_state, d
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.lists(_entry, max_size=8))
+def test_generated_entries_load_with_typed_fields(
+    work_dir: Path, entries: list[dict[str, Any]]
+) -> None:
+    """Each loader over the same drawn entries."""
+    _check_function_structure_survive_arbitrary_json(work_dir, entries)
+    _check_function_entry_from_dict_types_hold(entries)
+    _check_ghidra_data_label_from_dict_types_hold(entries)
 
 
 def test_ghidra_data_label_from_dict_keeps_valid_values() -> None:

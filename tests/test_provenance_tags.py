@@ -9,14 +9,13 @@ silent, so the suite reads the writers rather than a hand-copied list.
 
 from __future__ import annotations
 
-import ast
 import re
-from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
-from parse_util import assert_scan_parses_once, package_py_files, package_py_text
+from package_scan import package_scan
+from parse_util import package_py_files, package_py_text
 
 from rebrew.metadata.functions import PROVENANCE_TAGS
 
@@ -28,72 +27,37 @@ _SRC = Path(__file__).resolve().parent.parent / "src" / "rebrew"
 _LITERAL = re.compile(r"""["']?updated_by["']?[=:]\s*["']([a-z0-9-]+)["']""")
 
 
-@cache
-def _src_py_texts() -> tuple[tuple[str, str], ...]:
-    """``(relpath, body)`` for every package ``.py``; AST and literal scans share it."""
-    return tuple(
-        (path.relative_to(_SRC).as_posix(), package_py_text(path))
-        for path in package_py_files(_SRC)
-    )
-
-
-@cache
-def _stamped_tags() -> set[str]:
-    """Return every literal provenance tag the shipped writers emit.
-
-    Cached for the process. The three callers read the same tree, and the
-    suite does not rewrite those sources between them.
-    """
-    found: set[str] = set()
-    for rel, source in _src_py_texts():
-        if rel == "metadata/functions.py":
-            continue  # declares the vocabulary and names tags in error text
-        if "updated_by" not in source:
-            continue  # neither form below can appear; parsing every file dominated the cost
-        tree = ast.parse(source, filename=str(_SRC / rel))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                for kw in node.keywords:
-                    if (
-                        kw.arg == "updated_by"
-                        and isinstance(kw.value, ast.Constant)
-                        and isinstance(kw.value.value, str)
-                    ):
-                        found.add(kw.value.value)
-            elif isinstance(node, ast.Dict):
-                for key, value in zip(node.keys, node.values, strict=True):
-                    if (
-                        isinstance(key, ast.Constant)
-                        and key.value == "updated_by"
-                        and isinstance(value, ast.Constant)
-                        and isinstance(value.value, str)
-                    ):
-                        found.add(value.value)
-    return found
+def _stamped_tags(tmp_path_factory: pytest.TempPathFactory) -> set[str]:
+    """Return every literal provenance tag the shipped writers emit."""
+    return {
+        literal.value
+        for path, facts in package_scan(tmp_path_factory).files.items()
+        if path != _SRC / "metadata" / "functions.py"  # declares the vocabulary
+        for literal in facts.literals
+        if literal.slot == "updated_by"
+    }
 
 
 class TestProvenanceVocabulary:
-    def test_tag_scan_parses_each_file_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A second call does not parse. The count does not move with load."""
-        assert_scan_parses_once(monkeypatch, _stamped_tags)
-
-    def test_every_stamped_tag_is_declared(self) -> None:
+    def test_every_stamped_tag_is_declared(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         """A writer may not stamp a tag ``rebrew lint`` would report against."""
-        undeclared = sorted(_stamped_tags() - PROVENANCE_TAGS)
+        undeclared = sorted(_stamped_tags(tmp_path_factory) - PROVENANCE_TAGS)
         assert not undeclared, (
             "these tags are stamped by a writer but absent from "
             f"metadata.PROVENANCE_TAGS: {undeclared}"
         )
 
-    def test_every_declared_tag_is_stamped(self) -> None:
+    def test_every_declared_tag_is_stamped(self, tmp_path_factory: pytest.TempPathFactory) -> None:
         """A tag nothing stamps is a name every reader must still carry."""
-        unstamped = sorted(PROVENANCE_TAGS - _stamped_tags())
+        unstamped = sorted(PROVENANCE_TAGS - _stamped_tags(tmp_path_factory))
         assert not unstamped, f"declared tags no shipped writer stamps: {unstamped}"
 
-    def test_literal_scan_agrees_with_the_ast_scan(self) -> None:
+    def test_literal_scan_agrees_with_the_ast_scan(
+        self, tmp_path_factory: pytest.TempPathFactory
+    ) -> None:
         """The AST scan is the one under test; a regex backs it up cheaply."""
-        text = "\n".join(source for _, source in _src_py_texts())
-        assert set(_LITERAL.findall(text)) == _stamped_tags()
+        text = "\n".join(package_py_text(path) for path in package_py_files(_SRC))
+        assert set(_LITERAL.findall(text)) == _stamped_tags(tmp_path_factory)
 
 
 class TestBatchWriterStampsProvenance:

@@ -26,11 +26,16 @@ def test_stdout_console_registry_releases_dropped_consoles() -> None:
     from rebrew.utils import STDOUT_CONSOLES, make_stdout_console, snapshot_stdout_consoles
 
     refs = []
-    for _ in range(8):
-        transient = make_stdout_console()
-        refs.append(weakref.ref(transient))
-        del transient
-    gc.collect()
+    # No collection may promote a console, so the youngest generation holds them all.
+    gc.disable()
+    try:
+        for _ in range(8):
+            transient = make_stdout_console()
+            refs.append(weakref.ref(transient))
+            del transient
+        gc.collect(0)
+    finally:
+        gc.enable()
     assert all(ref() is None for ref in refs)
     held = make_stdout_console()
     assert held in STDOUT_CONSOLES
