@@ -614,7 +614,7 @@ Output prefixes for unambiguous parsing:
 |--------|---------|
 | `[COMPILE_ERROR]` | Source failed to compile |
 | `[MISSING_FILE]` | Source file not found |
-| `[MISSING_SIZE]` | No stored SIZE: backfill with `--fix-sizes` |
+| `[MISSING_SIZE]` | No stored SIZE: backfill with `--fix-sizes`, which also removes this status from rows that have a size |
 | `[FAIL]` / `[xx.x%]` | Compiled but bytes differ (percentage = match) |
 
 | Argument or option | Type | Default | Meaning |
@@ -725,7 +725,7 @@ Project rules in `rebrew-project.toml` `[project.lint]`:
 - `indent_style`: "spaces", "tabs", or "none" (default)
 - `max_line_length`: integer (default: 200)
 
-Full code reference: [ANNOTATIONS.md](ANNOTATIONS.md) (11 E-codes, 24 W-codes; unassigned numbers are reserved, not emitted).
+Full code reference: [ANNOTATIONS.md](ANNOTATIONS.md) (11 E-codes, 25 W-codes; unassigned numbers are reserved, not emitted).
 
 `rebrew lint` checks the source corpus: optional ADDRESS anchors and dedicated
 metadata. **W028** flags a FUNCTION/STUB binding (qualified `MODULE.0xVA` row)
@@ -743,7 +743,8 @@ row with its `name`'s definition in its owning `file` (an `extern` view for a
 definition plus separately defined interior names and pads, each an `alias` row
 in the same file whose `backing` names the allocation) is measured as the
 contiguous run of those definitions; a hole is reported by address. **W038**
-reports overlapping named rows within one module. Environment/setup health
+reports overlapping named rows within one module. **W039** reports a
+`MISSING_SIZE` row that has a size. Environment/setup health
 belongs to `rebrew doctor`.
 
 | Argument or option | Type | Default | Meaning |
@@ -7089,7 +7090,8 @@ the body's `size`, its offset in its section, and the object's text size. With
 one code section, `va - object_offset` is the member start VA; a `/Gy` object
 gives each function its own COMDAT section, so offsets are 0 and each `va`
 places only that function. Present means 85% of non-relocation bytes match with
-at least 48 fixed bytes; smaller bodies stay unknown. A match shows the image
+at least 48 fixed bytes; smaller bodies stay unknown, as do bodies whose
+relocations leave no 8-byte window to search for. A match shows the image
 contains the bytes, not that the linker selected this member: shared inline
 copies and masked wrappers can appear elsewhere.
 

@@ -75,6 +75,8 @@ def _require_presence_fixed(min_fixed: int) -> int:
 
 #: Minimum reloc-free anchor used to find a body inside the image.
 ANCHOR_BYTES = 24
+#: Anchor widths tried when relocations leave no window of ``ANCHOR_BYTES``.
+_NARROW_ANCHORS = (16, 12, 8)
 #: A body counts as present at this fraction of its non-relocation bytes.
 PRESENT_RATIO = 0.85
 #: Absolute floor for that fraction, so tiny bodies cannot pass on luck.
@@ -104,23 +106,27 @@ def _body_reloc_slots(body: bytes, relocs: set[int]) -> list[int]:
 
 
 def _anchor(body: bytes, reloc_slots: list[int]) -> tuple[int, bytes] | None:
-    """First reloc-free window of *body*, short bodies use a narrower one.
+    """First reloc-free window of *body*, narrower where relocations leave no wide one.
 
     *reloc_slots* are the in-body reloc offsets (see :func:`_body_reloc_slots`);
-    sorted once so each window is a bisect, not ``width`` set probes.
+    sorted once so each window is a bisect, not ``width`` set probes. None means
+    the body cannot be searched for, which is no evidence of absence.
     """
     body_len = len(body)
-    width = min(ANCHOR_BYTES, max(8, body_len))
+    widest = min(ANCHOR_BYTES, body_len)
     ordered = sorted(reloc_slots)
     ordered_len = len(ordered)
-    for start in range(0, max(0, body_len - width) + 1, 4):
-        i = bisect.bisect_left(ordered, start)
-        if i < ordered_len and ordered[i] < start + width:
-            continue
-        window = body[start : start + width]
-        if window.count(0) >= 10:
-            continue
-        return start, window
+    for width in (widest, *(w for w in _NARROW_ANCHORS if w < widest)):
+        # Mostly-zero windows match padding everywhere.
+        max_zeros = min(10, width // 2)
+        for start in range(0, body_len - width + 1, 4 if width == widest else 1):
+            i = bisect.bisect_left(ordered, start)
+            if i < ordered_len and ordered[i] < start + width:
+                continue
+            window = body[start : start + width]
+            if window.count(0) >= max_zeros:
+                continue
+            return start, window
     return None
 
 
@@ -236,7 +242,7 @@ def classify(
 ) -> str:
     """Present, absent or unknown for one body.
 
-    ``tested`` is false when the body has too few fixed bytes to search for;
+    ``tested`` is false when the body has too few fixed bytes or no anchor to search for;
     a searched body with no candidate at all counts as absent.
     """
     ratio = _require_presence_ratio(min_ratio)
@@ -279,7 +285,10 @@ def classify(
 def _text_symbol_offsets(
     loaded: tuple[Any, list[Any], list[str]],
 ) -> tuple[int, dict[str, int]]:
-    """``(.text size, {C-name: offset})`` from an already-loaded COFF object.
+    """``(code size, {C-name: offset})`` from an already-loaded COFF object.
+
+    Code sections go by their characteristics, as in ``parse_coff_obj``: an
+    object converted from Borland OMF names its code section ``_TEXT``.
 
     Same shape as :func:`rebrew.data.layout.obj_text_symbol_offsets`, derived
     from the LIEF parse ``audit_object`` already paid for so the presence
@@ -291,8 +300,7 @@ def _text_symbol_offsets(
     text_size = 0
     text_indices: set[int] = set()
     for idx, sec in enumerate(coff.sections):
-        name = str(sec.name).rstrip("\x00")
-        if name != ".text":
+        if not sec.characteristics & 0x20:  # IMAGE_SCN_CNT_CODE
             continue
         # try_parse_int, not int(): a non-integral LIEF size (12.9)
         # truncating to 12 invents an extent nobody wrote.
@@ -350,7 +358,7 @@ def audit_object(
         # not rebuild it after this gate already paid for the filter.
         slots = _body_reloc_slots(body, relocs)
         fixed_total = len(body) - len(slots)
-        tested = fixed_total >= min_fixed and len(body) >= 8
+        tested = fixed_total >= min_fixed and len(body) >= 8 and _anchor(body, slots) is not None
         best = locate_body(text, body, relocs, min_fixed, reloc_slots=slots) if tested else None
         verdict = classify(best, tested, min_ratio, min_fixed)
         rows.append(

@@ -6,6 +6,7 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from source_util import write_source, write_store_fixture
@@ -1927,3 +1928,58 @@ class TestProvenanceValidation:
         assert validate_provenance_table("verification", {**evidence, "hunks": 0})
         with pytest.raises(ValueError, match="hunks must be a non-negative int"):
             validate_provenance_table("verification", {**evidence, "hunks": bad})
+
+
+class TestAnsweredMissingSize:
+    """Issue #146: ``MISSING_SIZE`` does not outlive the missing size."""
+
+    def _store(self, tmp_path: Path, **fields: Any) -> None:
+        row = {"status": "MISSING_SIZE", "kind": "LIBRARY", "name": "chdir", **fields}
+        save_metadata(tmp_path, {("T", 0x1000): row})
+
+    @pytest.mark.parametrize("writer", ["field", "fields", "batch"])
+    def test_a_size_write_removes_the_status(self, tmp_path: Path, writer: str) -> None:
+        from rebrew.metadata.functions import set_fields, set_fields_batch, update_field
+
+        self._store(tmp_path)
+        if writer == "field":
+            update_field(tmp_path, 0x1000, "size", 6, "T")
+        elif writer == "fields":
+            set_fields(tmp_path, 0x1000, {"size": 6}, "T")
+        else:
+            set_fields_batch(tmp_path, [{"module": "T", "va": 0x1000, "fields": {"size": 6}}])
+        entry = load_metadata(tmp_path)["T", 0x1000]
+        assert entry["size"] == 6
+        assert "status" not in entry
+
+    def test_other_writes_and_statuses_stay(self, tmp_path: Path) -> None:
+        from rebrew.metadata.functions import update_field
+
+        self._store(tmp_path)
+        update_field(tmp_path, 0x1000, "note", "x", "T")
+        assert load_metadata(tmp_path)["T", 0x1000]["status"] == "MISSING_SIZE"
+        self._store(tmp_path, status="STUB")
+        update_field(tmp_path, 0x1000, "size", 6, "T")
+        assert load_metadata(tmp_path)["T", 0x1000]["status"] == "STUB"
+
+    def test_stale_rows_of_one_module_are_cleared_once(self, tmp_path: Path) -> None:
+        from rebrew.metadata.functions import clear_answered_missing_sizes
+
+        row = {"status": "MISSING_SIZE", "size": 6}
+        save_metadata(
+            tmp_path,
+            {
+                ("T", 0x1000): dict(row),
+                ("T", 0x2000): {"status": "MISSING_SIZE"},
+                ("OTHER", 0x3000): dict(row),
+            },
+        )
+        assert clear_answered_missing_sizes(tmp_path, "T", dry_run=True) == 1
+        assert load_metadata(tmp_path)["T", 0x1000]["status"] == "MISSING_SIZE"
+        assert clear_answered_missing_sizes(tmp_path, "T") == 1
+        rows = load_metadata(tmp_path)
+        assert "status" not in rows["T", 0x1000]
+        assert rows["T", 0x1000]["updated_by"] == "fix-sizes"
+        assert rows["T", 0x2000]["status"] == "MISSING_SIZE"
+        assert rows["OTHER", 0x3000]["status"] == "MISSING_SIZE"
+        assert clear_answered_missing_sizes(tmp_path, "T") == 0

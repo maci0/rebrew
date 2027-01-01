@@ -4999,3 +4999,23 @@ def test_stat_tuple_distinguishes_same_stat_rewrite(tmp_path: Path) -> None:
     os.utime(path, ns=(aged, aged))
     aged_tuple = _stat_tuple(path)
     assert aged_tuple is not None and len(aged_tuple) == 4
+
+
+def test_w039_reports_a_missing_size_status_with_a_size(tmp_path: Path) -> None:
+    from rebrew.lint.metadata_rules import check_W039_answered_missing_size
+    from rebrew.metadata.functions import save_metadata
+
+    cfg: Any = SimpleNamespace(metadata_dir=tmp_path)
+    save_metadata(
+        tmp_path,
+        {
+            ("GAME", 0x1000): {"status": "MISSING_SIZE", "size": 6},
+            ("GAME", 0x2000): {"status": "MISSING_SIZE"},
+            ("GAME", 0x3000): {"status": "EXACT", "size": 6},
+        },
+    )
+    (result,) = check_W039_answered_missing_size(cfg)
+    ((_line, code, message),) = result.warnings
+    assert code == "W039"
+    assert message.startswith("GAME.0x00001000 ")
+    assert check_W039_answered_missing_size(cfg, preloaded_metadata={}) == []

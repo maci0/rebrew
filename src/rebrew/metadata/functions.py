@@ -23,7 +23,7 @@ lazy import math
 lazy import os
 lazy import typing
 lazy import unicodedata
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Mapping
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 
@@ -68,6 +68,7 @@ lazy from rebrew.utils import (
     parse_int_literal,
     portable_path_parts,
     posix_child,
+    preset_module_key,
     resolved_path,
     toml_safe,
 )
@@ -171,6 +172,7 @@ __all__ = [
     "apply_metadata_entry",
     "as_metadata_int",
     "canonical_status",
+    "clear_answered_missing_sizes",
     "clear_identity_fields",
     "clear_library_override_cache",
     "clear_metadata_cache",
@@ -178,6 +180,7 @@ __all__ = [
     "delete_metadata_entry",
     "find_library_override",
     "get_entry",
+    "has_answered_missing_size",
     "identity_file",
     "import_status_history",
     "invalidate_metadata_cache_for",
@@ -750,6 +753,63 @@ def _ensure_entry_table(
     return toml_key, typing.cast("dict[str, Any]", doc_dict[toml_key])
 
 
+def _drop_answered_missing_size(entry: Any) -> bool:
+    """Remove a ``MISSING_SIZE`` status from a row that has a size.
+
+    The status says that no size was recorded. A LIBRARY row has no body to
+    compile, so no later verdict would replace it.
+    """
+    if not has_answered_missing_size(entry):
+        return False
+    del entry["status"]
+    return True
+
+
+def has_answered_missing_size(entry: Mapping[str, Any]) -> bool:
+    """Whether a row keeps ``MISSING_SIZE`` next to a positive size."""
+    size = entry.get("size")
+    return (
+        isinstance(size, int)  # tomlkit's Integer in a document loaded for writing
+        and not isinstance(size, bool)
+        and size > 0
+        and canonical_status(str(entry.get("status", ""))) == "MISSING_SIZE"
+    )
+
+
+def clear_answered_missing_sizes(
+    metadata_dir: Path | str | Any, module: str, *, dry_run: bool = False
+) -> int:
+    """Remove ``MISSING_SIZE`` from each row of *module* that has a size.
+
+    One read-modify-write; returns the number of rows changed, or that a
+    *dry_run* would change.
+    """
+    metadata_dir = resolve_metadata_dir(metadata_dir)
+    module_key = preset_module_key(module)
+    rows = [
+        key
+        for key, entry in load_metadata(metadata_dir, deepcopy=False, slim=True).items()
+        if preset_module_key(key[0]) == module_key and has_answered_missing_size(entry)
+    ]
+    if dry_run or not rows:
+        return len(rows)
+    path = (metadata_dir / METADATA_FILENAME).resolve()
+    changed = 0
+    with metadata_write_lock(metadata_dir, METADATA_FILENAME):
+        doc = load_metadata_for_write(path, "metadata", known_fields=_KNOWN_METADATA_FIELDS)
+        key_index = build_metadata_key_index(doc)
+        for owner, va in rows:
+            if (owner, va) not in key_index:
+                continue  # deleted since the read above
+            _, entry = _ensure_entry_table(doc, owner, va, key_index)
+            if _drop_answered_missing_size(entry):
+                stamp_provenance(entry, "fix-sizes")
+                changed += 1
+        if changed:
+            _finish_metadata_write(path, doc, changed)
+    return changed
+
+
 def _set_field(
     directory: Path | str | Any,
     va: int,
@@ -789,6 +849,7 @@ def _set_field(
             return False
 
         entry[key] = safe
+        _drop_answered_missing_size(entry)
         if updated_by:
             stamp_provenance(entry, updated_by, now=now)
         _save_metadata_doc(path, doc)
@@ -881,6 +942,7 @@ def set_fields(
                 entry[key] = safe
                 changed = True
         if changed:
+            _drop_answered_missing_size(entry)
             if updated_by:
                 stamp_provenance(entry, updated_by, now=now)
             _save_metadata_doc(path, doc)
@@ -951,6 +1013,7 @@ def set_fields_batch(
                     changed = True
             if not changed:
                 continue
+            _drop_answered_missing_size(entry)
             if tag:
                 stamp_provenance(entry, tag, now=now)
             changed_entries += 1
