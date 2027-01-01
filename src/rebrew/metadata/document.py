@@ -1463,17 +1463,18 @@ def build_metadata_doc(
     doc = tomlkit.document()
     stamp_format(doc, version=version)
     index = build_metadata_key_index(existing) if existing is not None else None
+    canonical_fields = dict.fromkeys(canonical_order)
     for module, va_int in sorted(data):
         entry = data[module, va_int]
         if not entry:
             continue
         tbl = tomlkit.table()
-        for field in canonical_order:
+        for field in canonical_fields:
             if field in entry:
-                tbl[field] = entry[field]
+                tbl.append(field, entry[field])
         for field, val in entry.items():
-            if field not in canonical_order:
-                tbl[field] = val
+            if field not in canonical_fields:
+                tbl.append(field, val)
         key = (
             resolve_metadata_key(existing, module, va_int, index=index)
             if existing is not None
