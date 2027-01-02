@@ -3,6 +3,7 @@
 import json
 from types import SimpleNamespace
 lazy from pathlib import Path
+lazy from typing import Any
 
 import pytest
 from cli_json import cli_payload
@@ -516,6 +517,15 @@ class TestRenderers:
         assert "digraph G" in result
         assert "FuncA" in result
         assert "->" in result
+
+    @pytest.mark.parametrize(("render", "arrow"), [(render_dot, "->"), (render_mermaid, "-->")])
+    def test_repeated_implicit_endpoints_share_an_id(self, render: Any, arrow: str) -> None:
+        nodes, _ = self._sample()
+        edges = [("FuncA", "external.target"), ("FuncB", "external.target")]
+        result = render(nodes, [*edges, edges[0]], [edges[0]])
+        for source, target in edges:
+            edge = f"{_sanitize_id(source)} {arrow} {_sanitize_id(target)}"
+            assert result.count(edge) == 1
 
     def test_dot_matching_reloc_color(self) -> None:
         """NEAR_MATCHING uses the report amber, with surface type (AA on that fill)."""

@@ -1125,6 +1125,13 @@ def _mermaid_class_defs() -> list[str]:
     ]
 
 
+def _graph_node_id(name: str, ids: dict[str, str]) -> str:
+    """Resolve each node ID once, including endpoints absent from the node table."""
+    if (node_id := ids.get(name)) is None:
+        node_id = ids[name] = _sanitize_id(name)
+    return node_id
+
+
 def render_mermaid(
     nodes: dict[str, NodeInfo],
     edges: list[tuple[str, str]],
@@ -1159,16 +1166,9 @@ def render_mermaid(
 
     lines.append("")
 
-    def _nid(name: str) -> str:
-        hit = nid_by_name.get(name)
-        if hit is None:
-            hit = _sanitize_id(name)
-            nid_by_name[name] = hit
-        return hit
-
     for arrow, edge_list in (("-->", edges), ("..>", dispatch_edges or ())):
         for caller, callee in edge_list:
-            key = (_nid(caller), _nid(callee))
+            key = (_graph_node_id(caller, nid_by_name), _graph_node_id(callee, nid_by_name))
             if key not in seen_edges:
                 seen_edges.add(key)
                 lines.append(f"    {key[0]} {arrow} {key[1]}")
@@ -1195,8 +1195,9 @@ def render_dot(
         "",
     ]
 
+    nid_by_name: dict[str, str] = {}
     for name, info in sorted(nodes.items()):
-        nid = _sanitize_id(name)
+        nid = nid_by_name[name] = _sanitize_id(name)
         status = info["status"]
         # Unknown statuses stay on the UNKNOWN mark, not a second gray.
         color = STATUS_HEX.get(status, STATUS_HEX["UNKNOWN"])
@@ -1213,14 +1214,14 @@ def render_dot(
 
     seen: set[tuple[str, str]] = set()
     for caller, callee in edges:
-        key = (_sanitize_id(caller), _sanitize_id(callee))
+        key = (_graph_node_id(caller, nid_by_name), _graph_node_id(callee, nid_by_name))
         if key not in seen:
             seen.add(key)
             lines.append(f"    {key[0]} -> {key[1]};")
 
     # Dispatch edges, dashed to distinguish indirect calls
     for caller, callee in dispatch_edges or []:
-        key = (_sanitize_id(caller), _sanitize_id(callee))
+        key = (_graph_node_id(caller, nid_by_name), _graph_node_id(callee, nid_by_name))
         if key not in seen:
             seen.add(key)
             lines.append(f"    {key[0]} -> {key[1]} [style=dashed];")
