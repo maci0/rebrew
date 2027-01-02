@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Unordered section tiling filters crowded candidate groups by their second unmasked byte.
 - **Performance:** Library section tiling compares unrelocated code in place and reuses existing relocation masks.
 - **Performance:** Ordered library section tiling advances through archive entries by index and skips ranking single candidates.
 - **Performance:** Library matching uses the remaining fixed opening byte to narrow candidates when the other byte is relocated.

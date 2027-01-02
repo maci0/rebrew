@@ -687,6 +687,36 @@ def index_sections(archives: list[Path]) -> list[tuple[str, CodeSection]]:
     return entries
 
 
+_SectionBucket = list[tuple[str, CodeSection]]
+_SecondByteBuckets = dict[int, list[tuple[int, str, CodeSection]]]
+
+
+def _tile_head_bucket(
+    entries: _SectionBucket,
+    first: int,
+    second: int,
+    split_buckets: dict[int, _SecondByteBuckets],
+) -> _SectionBucket:
+    """Narrow a crowded first-byte bucket, preserving archive order."""
+    buckets = split_buckets.get(first)
+    if buckets is None:
+        buckets = {}
+        for index, (owner, section) in enumerate(entries):
+            code = section.code
+            key = code[1] if len(code) >= 2 and 1 not in section.relocations else -1
+            buckets.setdefault(key, []).append((index, owner, section))
+        split_buckets[first] = buckets
+    wildcard = buckets.get(-1, [])
+    exact = buckets.get(second, []) if second >= 0 else []
+    if len(exact) + len(wildcard) == len(entries):
+        return entries
+    if exact and wildcard:
+        narrowed = sorted(exact + wildcard, key=itemgetter(0))
+    else:
+        narrowed = exact or wildcard
+    return [(owner, section) for _, owner, section in narrowed]
+
+
 def tile_sections(
     window: bytes,
     size: int,
@@ -708,9 +738,10 @@ def tile_sections(
     ``(member, number)``.
     """
     if not ordered:
-        by_byte: dict[int | None, list[tuple[str, CodeSection]]] = {}
+        by_byte: dict[int, _SectionBucket] = {}
+        split_buckets: dict[int, _SecondByteBuckets] = {}
         for owner, section in entries:
-            by_byte.setdefault(None if 0 in section.relocations else section.code[0], []).append(
+            by_byte.setdefault(-1 if 0 in section.relocations else section.code[0], []).append(
                 (owner, section)
             )
     pieces: list[tuple[int, str, CodeSection]] = []
@@ -724,7 +755,16 @@ def tile_sections(
                 cursor = len(pieces)
                 candidates = entries[cursor : cursor + 1]
             else:
-                candidates = by_byte.get(window[start], []) + by_byte.get(None, [])
+                first = window[start]
+                fixed = by_byte.get(first, [])
+                wildcard = by_byte.get(-1, [])
+                if len(fixed) >= 16 or len(wildcard) >= 16:
+                    second = window[start + 1] if start + 1 < len(window) else -1
+                    if len(fixed) >= 16:
+                        fixed = _tile_head_bucket(fixed, first, second, split_buckets)
+                    if len(wildcard) >= 16:
+                        wildcard = _tile_head_bucket(wildcard, -1, second, split_buckets)
+                candidates = fixed + wildcard
             matches = [
                 (owner, section)
                 for owner, section in candidates

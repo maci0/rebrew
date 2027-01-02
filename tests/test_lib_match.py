@@ -765,6 +765,24 @@ class TestUnorderedSectionTiling:
         ]
         assert tile_sections(window[:-1], len(window) - 1, 0x1000, entries, ordered=False) is None
 
+    def test_two_byte_buckets_preserve_duplicate_section_ties(self) -> None:
+        from rebrew.library.gen_flirt_pat import CodeSection
+        from rebrew.library.match import tile_sections
+
+        first_masked = CodeSection(1, ".text", b"\x00\x89", frozenset({0}), 1)
+        second_masked = CodeSection(1, ".text", b"\x55\x88", frozenset({1}), 1)
+        exact = CodeSection(1, ".text", b"\x55\x89", frozenset(), 1)
+        entries = [("same.obj", section) for section in (first_masked, second_masked, exact)]
+        unrelated = CodeSection(3, ".text", b"\x55\x99", frozenset(), 1)
+        entries.extend((f"other{i}.obj", unrelated) for i in range(16))
+        assert tile_sections(b"\x55\x89", 2, 0x1000, entries, ordered=False) == [
+            (0, "same.obj", second_masked),
+        ]
+        short = CodeSection(2, ".text", b"\x55", frozenset(), 1)
+        assert tile_sections(b"\x55", 1, 0x1000, [("short.obj", short)], ordered=False) == [
+            (0, "short.obj", short),
+        ]
+
 
 class TestIndexObjects:
     """Loose .obj indexing for libraries vendored as source (no .LIB)."""
