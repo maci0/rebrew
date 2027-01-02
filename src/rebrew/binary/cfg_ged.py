@@ -2441,7 +2441,9 @@ def jump_table_layout(
     """
     md = capstone_handle(capstone.CS_ARCH_X86, cs_mode)
     insns = decode(md, code, va)
-    if cs_mode != capstone.CS_MODE_32:
+    # Indexed indirect jumps use the x86 FF opcode, including prefixed forms.
+    # Without it, no decoded instruction can address a jump table.
+    if cs_mode != capstone.CS_MODE_32 or b"\xff" not in code:
         return TableLayout(insns, {}, [])
     # Re-decode around the tables found so far until the set settles:
     # table bytes decoded as code can fake or hide a dispatch.
@@ -2625,6 +2627,15 @@ def _jump_tables(
     The rules are :func:`build_cfg_view`'s.
     """
 
+    dispatches = [
+        (i, insn, operand)
+        for i, insn in enumerate(insns)
+        if insn.mnemonic == "jmp"
+        and (operand := dispatch_operand(insn.op_str, _TABLE_ENTRY_WIDTH)) is not None
+    ]
+    if not dispatches:
+        return {}, []
+
     end_va = va + len(code)
     tables: dict[int, list[int]] = {}
     entries: list[TableEntry] = []
@@ -2638,13 +2649,7 @@ def _jump_tables(
     for j, jcc in enumerate(insns):
         if j and jcc.mnemonic in _BORROW_JUMPS:
             borrow_jumps.setdefault(_jump_target_off(jcc, 0), []).append(j)
-    for i, insn in enumerate(insns):
-        if insn.mnemonic != "jmp":
-            continue
-        operand = dispatch_operand(insn.op_str, _TABLE_ENTRY_WIDTH)
-        if operand is None:
-            continue
-        index_reg, table_va = operand
+    for i, insn, (index_reg, table_va) in dispatches:
         window = insns[max(0, i - BOUND_WINDOW) : i]
         slots = _negative_slots(insns, i, window, index_reg, borrow_jumps)
         bound: int | None

@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Jump-table layout skips borrow-branch indexing when there are no indexed dispatches.
 - **Performance:** Graded alignment scores identical normalized streams directly when there is no relocation evidence.
 - **Performance:** Graded alignment reuses repeated instruction keys and skips address lookups when there is no relocation evidence.
 - **Performance:** Scalar UTF-16 scanning decodes directly from the matched byte span.
