@@ -1332,8 +1332,14 @@ def collect_data_drift(
     if data_entries is None:
         data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     scope = target_scope(cfg)
+    visible_modules: dict[str, bool] = {}
+    visible_get = visible_modules.get
     for (module, va), fields in data_entries.items():
-        if not module_visible_in_scope(module, scope):
+        visible = visible_get(module)
+        if visible is None:
+            visible = module_visible_in_scope(module, scope)
+            visible_modules[module] = visible
+        if not visible:
             continue
         verdict = str(fields.get("status") or "").upper()
         if verdict not in ("DRIFT", "DISPLACED"):
