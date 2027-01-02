@@ -21,11 +21,12 @@ lazy from rebrew.metadata.data import (
     DATA_STATUS_EXACT,
     DATA_STATUS_VERIFIED,
     data_definition_hash,
-    iter_data_symbols,
-    load_data_document,
+    load_data_file,
     module_visible_in_scope,
     target_scope,
 )
+lazy from rebrew.metadata.data import iter_data_symbols as iter_data_symbols
+lazy from rebrew.metadata.data import load_data_document as load_data_document
 
 
 def verify_data_bytes(
@@ -65,15 +66,14 @@ def verify_data_bytes(
 
     scope = target_scope(cfg)
     arch = getattr(cfg, "arch", "x86_32")
-    db = load_data_document(metadata_path)
+    data_rows = load_data_file(metadata_path, deepcopy=False)
     matched = 0
     mismatched: list[dict[str, Any]] = []
     missing: list[tuple[tuple[str, int], str]] = []
     compared = 0
     results: list[dict[str, Any]] = []
     row_meta: list[tuple[str, int, dict[str, Any]]] = []
-    # Placement indexing shares this walk: a second iter_data_symbols re-parsed
-    # (and used to re-clone) the whole document for by_name / link-symbol maps.
+    # Placement indexing shares the read-only metadata walk.
     need_placement = built_symbols is not None or image_identical
     placement_symbols: dict[str, int] | None = (built_symbols or {}) if need_placement else None
     resolved: dict[tuple[str, int], tuple[int, str]] = {}
@@ -83,7 +83,7 @@ def verify_data_bytes(
     actual_get = actual.get
     sizes_get = sizes.get
     sha256 = hashlib.sha256
-    for module, va, fields in iter_data_symbols(db, section=None, deepcopy=False):
+    for (module, va), fields in data_rows.items():
         if not module_visible_in_scope(module, scope):
             continue
         if placement_symbols is not None:
@@ -339,7 +339,7 @@ def section_symbol_bytes(
     from rebrew.formats.binary_loader import load_binary
 
     scope = target_scope(cfg)
-    db = load_data_document(metadata_path)
+    data_rows = load_data_file(metadata_path, deepcopy=False)
     info = load_binary(binary_path)
     # Hoist verbatim: both reads are invariant over the symbol loop.
     size_arch = getattr(info, "arch", "") or getattr(cfg, "arch", "x86_32")
@@ -350,7 +350,7 @@ def section_symbol_bytes(
     by_va: dict[int, bytes] = {}
     sizes: dict[int, int] = {}
     sizes_get = sizes.get
-    for module, va, val in iter_data_symbols(db, section=None, deepcopy=False):
+    for (module, va), val in data_rows.items():
         declared = str(val.get("section") or "")
         if declared not in selected_sections:
             continue

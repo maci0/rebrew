@@ -364,6 +364,7 @@ __all__ = [
     "invalidate_data_cache_for",
     "iter_data_symbols",
     "load_data_document",
+    "load_data_file",
     "load_data_metadata",
     "merge_into_data_binding",
     "module_visible_in_scope",
@@ -663,17 +664,24 @@ def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> li
     return items
 
 
-def load_data_document(path: Path) -> dict[str, Any]:
-    """Read a data store by filename, including its drop-ins, as a qualified-key document."""
-    path = path.resolve()
-    rows = load_metadata_doc(
-        path,
+def load_data_file(path: Path, *, deepcopy: bool = True) -> dict[tuple[str, int], dict[str, Any]]:
+    """Read typed rows from an exact store path and its drop-ins.
+
+    With deepcopy=False, callers must leave the cached rows untouched.
+    """
+    return load_metadata_doc(
+        path.resolve(),
         _data_metadata_cache,
         "data metadata",
-        deepcopy=True,
+        deepcopy=deepcopy,
         known_fields=DATA_METADATA_FIELDS,
         resolved=True,
     )
+
+
+def load_data_document(path: Path) -> dict[str, Any]:
+    """Read a data store by filename, including its drop-ins, as a qualified-key document."""
+    rows = load_data_file(path)
     return {
         "format": 2,
         **{qualified_key(module, va): row for (module, va), row in rows.items()},

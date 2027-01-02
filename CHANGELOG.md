@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Data verification reads typed metadata rows directly for byte extraction and comparison.
 - **Performance:** Data verification searches for the first mismatch using direct byte-prefix comparisons.
 - **Performance:** Data verification reuses the reference digest after confirming that the built span contains identical bytes.
 - **Performance:** Data symbol sizing reuses the lazy architecture helper when inferring sizes from C types.

@@ -23,7 +23,7 @@ class TestCoverageReporting:
     def test_full_coverage(self, tmp_path: Path) -> None:
         from rebrew.data.verify import verify_data_bytes
 
-        meta = tmp_path / "rebrew-data.toml"
+        meta = tmp_path / "alternate-data.toml"
         _write(
             meta,
             'format = 2\n["SERVER.0x1000"]\nname = "g_a"\nsize = 4\nsection = ".data"\n["SERVER.0x2000"]\nname = "g_b"\nsize = 4\nsection = ".data"\n',
