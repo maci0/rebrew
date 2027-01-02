@@ -1940,8 +1940,9 @@ def _scan_ascii_and_utf16_numpy(
     printable = padded[1:-1]
     np.bitwise_and(arr >= 0x20, arr <= 0x7E, out=printable)
 
-    starts = np.flatnonzero(padded[1:] & ~padded[:-1])
-    ends = np.flatnonzero(~padded[1:] & padded[:-1])
+    # Sentinel padding makes transitions alternate between a start and end.
+    boundaries = np.flatnonzero(padded[1:] ^ padded[:-1])
+    starts, ends = boundaries[::2], boundaries[1::2]
     keep = (ends - starts) >= min_len
     if keep.any():
         out_extend(
@@ -1949,7 +1950,7 @@ def _scan_ascii_and_utf16_numpy(
             for s, e in zip(starts[keep].tolist(), ends[keep].tolist(), strict=True)
         )
 
-    if n < min_len * 2:
+    if n < min_len * 2 or b"\x00" not in raw:
         return
     is_zero = arr == 0
     for parity in (0, 1):
@@ -1965,8 +1966,8 @@ def _scan_ascii_and_utf16_numpy(
             is_zero[parity + 1 : end_byte : 2],
             out=u_padded[1:-1],
         )
-        u_starts = np.flatnonzero(u_padded[1:] & ~u_padded[:-1])
-        u_ends = np.flatnonzero(~u_padded[1:] & u_padded[:-1])
+        u_boundaries = np.flatnonzero(u_padded[1:] ^ u_padded[:-1])
+        u_starts, u_ends = u_boundaries[::2], u_boundaries[1::2]
         u_keep = (u_ends - u_starts) >= min_len
         if u_keep.any():
             out_extend(
