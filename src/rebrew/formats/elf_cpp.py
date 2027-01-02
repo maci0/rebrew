@@ -131,7 +131,7 @@ class ELFImage:
     def _read_scalar(self, va: int, size: int, st: struct.Struct) -> int | None:
         for base, seg_len, data in self._segments:
             if base <= va and va + size <= base + seg_len:
-                return int(st.unpack_from(data, va - base)[0])
+                return st.unpack_from(data, va - base)[0]
         return None
 
     def read_ptr(self, va: int) -> int | None:
@@ -159,8 +159,8 @@ class ELFImage:
 
     def resolve_ptr_symbol(self, slot_va: int) -> tuple[int, str | None]:
         """Resolve a pointer at *slot_va* via dynamic relocs, then target value."""
-        if slot_va in self.relocs_by_va:
-            rname = self.relocs_by_va[slot_va]
+        rname = self.relocs_by_va.get(slot_va)
+        if rname is not None:
             tva = self.read_ptr(slot_va) or 0
             return tva, rname
         tva = self.read_ptr(slot_va)
@@ -170,9 +170,7 @@ class ELFImage:
         names = self.syms_by_va.get(lookup_va)
         if names:
             return lookup_va, names[0]
-        if lookup_va in self.relocs_by_va:
-            return lookup_va, self.relocs_by_va[lookup_va]
-        return lookup_va, None
+        return lookup_va, self.relocs_by_va.get(lookup_va)
 
 
 # ---------------------------------------------------------------------------
