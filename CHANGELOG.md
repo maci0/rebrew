@@ -4,6 +4,7 @@
 - **Performance:** `python -m rebrew --help` uses the root help fast path.
 - **Performance:** Bulk TOML metadata writes append fields without checking for a value to replace.
 - **Performance:** Catalog registry builds and single-entry lookups load the binary reader only when an image is available.
+- **Performance:** Standalone address-anchor scans defer loading the metadata stores.
 
 ## [6.196.1] - 2027-01-01
 

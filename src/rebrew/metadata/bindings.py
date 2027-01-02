@@ -24,7 +24,9 @@ lazy import msgspec
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import extract_function_name_from_line, strip_declspecs
 lazy from rebrew.metadata.anchors import AddressAnchor, metadata_comments, parse_address_anchors
+lazy from rebrew.metadata.data import load_data_metadata, merge_into_data_binding
 lazy from rebrew.metadata.document import copy_file_index, nfc_module
+lazy from rebrew.metadata.functions import apply_metadata_entry, load_metadata, resolve_metadata_dir
 lazy from rebrew.utils import (
     atomic_write_bytes,
     fold_ident,
@@ -2959,9 +2961,6 @@ def source_bindings(
     this file's rows from ``data_rows_for_path`` over that store.  Each one
     omitted is read here, which resolves and fingerprints its store again.
     """
-    from rebrew.metadata.data import load_data_metadata
-    from rebrew.metadata.functions import apply_metadata_entry, load_metadata, resolve_metadata_dir
-
     if resolved_metadata_dir is not None:
         metadata_dir = resolved_metadata_dir
     elif metadata_dir is not None:
@@ -3248,13 +3247,11 @@ def source_bindings(
                 data_entries = load_data_metadata(metadata_dir, deepcopy=False)
             stored = data_entries.get((nfc_module(anchor.module), anchor.va), {})
         if is_data:
-            from rebrew.metadata.data import merge_into_data_binding
-
             if metadata_dir is not None:
                 merge_into_data_binding(ann, metadata_dir, entries=data_entries)
             if not stored.get("name") or stored.get("name") == anchor.name:
                 ann.kind = str(stored.get("kind", "DATA"))
-        else:
+        elif stored:
             if fn_identity_funcs is None:
                 from rebrew.metadata.functions import identity_file, stored_file_matches
 
