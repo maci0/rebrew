@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** NE relocation parsing reuses collected fixup sites to stop overlapping and cyclic chains.
 - **Performance:** Delphi form rendering reuses property indentation within each component.
 - **Performance:** Delphi form readers and writers use the ASCII codec for ASCII-only AnsiStrings.
 - **Performance:** Rizin function listings parse address tokens directly with the strict integer parser.

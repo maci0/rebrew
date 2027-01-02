@@ -149,6 +149,8 @@ def read_segment_fixups(
     if table_end > bound:
         raise NeParseError(f"segment {segment.index} has a truncated fixup block")
     fixups: dict[int, NeFixup] = {}
+    raw_length = len(raw)
+    last_word = raw_length - 2
     for source, flags, location, target1, target2 in _ITER_UNPACK_FIXUP(
         memoryview(data)[table_start:table_end]
     ):
@@ -156,13 +158,13 @@ def read_segment_fixups(
         if fixup.additive:
             # Byte addends need no two-byte chain link.
             addend_size = 1 if fixup.source == SOURCE_LOW_BYTE else 2
-            if location + addend_size <= len(raw):
+            if location + addend_size <= raw_length:
                 fixups[location] = fixup
             continue
-        for site in walk_fixup_chain(raw, location):
-            if site in fixups:
-                break
-            fixups[site] = fixup
+        # Published sites also mark visited chain links, including cycles.
+        while location != CHAIN_END and location <= last_word and location not in fixups:
+            fixups[location] = fixup
+            location = u16(raw, location)
     return fixups
 
 
