@@ -955,7 +955,14 @@ def extract_dwarf(binary_path: Path, *, is_arm: bool = False) -> DwarfInfo:
                     and "DW_AT_byte_size" in attrs
                     and _die_name(die) not in structs_by_name
                 ):
-                    st = _struct_from_die(die, expression_parser, type_names)
+                    if die.cu is cu:
+                        st = _struct_from_die(die, expression_parser, type_names)
+                    else:
+                        # Imported supplementary DIEs use their own formats and offsets.
+                        imported_parser = lru_cache(maxsize=1)(
+                            partial(DWARFExprParser, die.cu.structs)
+                        )
+                        st = _struct_from_die(die, imported_parser, {})
                     structs_by_name[st.name] = st
                 elif die.tag == "DW_TAG_subprogram" and "DW_AT_low_pc" in attrs:
                     fn = _function_from_die(die, cu_file, is_arm=is_arm)

@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Fix:** DWARF structures imported from supplementary units resolve member types and offsets in their owning unit.
 - **Performance:** DWARF header generation reuses preformatted labels for small field offsets.
 - **Performance:** DWARF structure extraction reuses resolved member type names within each compilation unit.
 - **Performance:** DWARF extraction reuses a lazily created expression parser within each compilation unit.

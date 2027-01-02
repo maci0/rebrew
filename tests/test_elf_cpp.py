@@ -258,6 +258,56 @@ def test_cli_subcommands_json(synthetic_elf: Path, tmp_path: Path) -> None:
 class TestDwarfExpressionLocations:
     """DWARF 2 stores member offsets as ``DW_OP_plus_uconst`` expression blocks."""
 
+    def test_imported_structure_uses_its_own_type_references(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from rebrew.formats import elf_cpp
+
+        def named(name: str) -> dict[str, SimpleNamespace]:
+            return {"DW_AT_name": SimpleNamespace(value=name.encode())}
+
+        def structure(owner: SimpleNamespace, name: str, type_name: str) -> SimpleNamespace:
+            field_type = SimpleNamespace(tag="DW_TAG_base_type", attributes=named(type_name))
+            member = SimpleNamespace(
+                tag="DW_TAG_member",
+                attributes={
+                    **named("field"),
+                    "DW_AT_type": SimpleNamespace(form="DW_FORM_ref4", raw_value=12),
+                },
+                get_DIE_from_attribute=lambda _: field_type,
+            )
+            return SimpleNamespace(
+                tag="DW_TAG_structure_type",
+                cu=owner,
+                attributes={**named(name), "DW_AT_byte_size": SimpleNamespace(value=4)},
+                iter_children=lambda: iter([member]),
+            )
+
+        main = SimpleNamespace(structs=SimpleNamespace())
+        supplementary = SimpleNamespace(structs=SimpleNamespace())
+        main.get_top_DIE = lambda: SimpleNamespace(attributes=named("main.cpp"))
+        main.iter_DIEs = lambda: iter(
+            [structure(main, "Local", "int"), structure(supplementary, "Imported", "char")]
+        )
+        monkeypatch.setattr(
+            elf_cpp,
+            "ELFFile",
+            lambda _: SimpleNamespace(
+                has_dwarf_info=lambda: True,
+                get_dwarf_info=lambda: SimpleNamespace(iter_CUs=lambda: iter([main])),
+            ),
+        )
+        binary = tmp_path / "sample.elf"
+        binary.touch()
+
+        result = extract_dwarf(binary)
+        assert {st.name: st.fields[0].type_str for st in result.structs} == {
+            "Imported": "char",
+            "Local": "int",
+        }
+
     def test_dwarf2_member_offsets_decode_expression(self, tmp_path: Path) -> None:
         if shutil.which("g++") is None:
             pytest.skip("g++ not available")
