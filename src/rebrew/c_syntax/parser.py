@@ -3867,7 +3867,9 @@ def type_from_declaration(decl: str, var_name: str) -> str | None:
     return result.strip() or None
 
 
-def _on_directive_line(text: str, pos: int, line_start: int) -> bool:
+def _on_directive_line(
+    text: str, pos: int, line_start: int, previous_line_start: int, previous_is_directive: bool
+) -> bool:
     """Whether *pos* sits on a preprocessor directive line or one of its continuations."""
     while not text[line_start:pos].lstrip(" \t").startswith("#"):
         line_end = line_start - 1
@@ -3877,19 +3879,28 @@ def _on_directive_line(text: str, pos: int, line_start: int) -> bool:
             return False
         pos = line_end
         line_start = text.rfind("\n", 0, pos) + 1
+        # Reaching the last checked line through a continuation means the
+        # rest of the backward walk would resolve to that line's status.
+        if line_start == previous_line_start:
+            return previous_is_directive
     return True
 
 
 def _directive_line_checker(source: str) -> Callable[[int], bool]:
     """Reuse a line's directive status for successive token starts in source order."""
     previous_pos = 0
+    previous_line_start = -1
     is_directive = False
 
     def check(pos: int) -> bool:
-        nonlocal previous_pos, is_directive
+        nonlocal previous_pos, previous_line_start, is_directive
         newline = source.rfind("\n", previous_pos, pos)
         if newline >= 0 or previous_pos == 0:
-            is_directive = _on_directive_line(source, pos, newline + 1)
+            line_start = newline + 1
+            is_directive = _on_directive_line(
+                source, pos, line_start, previous_line_start, is_directive
+            )
+            previous_line_start = line_start
         previous_pos = pos
         return is_directive
 
