@@ -168,16 +168,24 @@ def _elf_spans(info: BinaryInfo) -> list[tuple[int, int]]:
         kinds.X86_64_PLTOFF64: 8,
     }
     spans: list[tuple[int, int]] = []
+    ignored_types = (kinds.X86_NONE, kinds.X86_64_NONE)
+    allocated = lief.ELF.Section.FLAGS.ALLOC
+    last_type = None
+    width = 0
     for entry in binary.relocations:
         target = entry.section if entry.has_section else None
-        if target is not None and not target.has(lief.ELF.Section.FLAGS.ALLOC):
+        if target is not None and not target.has(allocated):
             # Retained debug fixups use section offsets, outside the load image.
             continue
-        if entry.type in (kinds.X86_NONE, kinds.X86_64_NONE):
-            continue
-        width = widths.get(entry.type)
-        if width is None:
-            raise NotImplementedError(f"unsupported ELF relocation: {entry.type}")
+        entry_type = entry.type
+        if entry_type is not last_type:
+            entry_width = widths.get(entry_type)
+            if entry_width is None:
+                if entry_type in ignored_types:
+                    continue
+                raise NotImplementedError(f"unsupported ELF relocation: {entry_type}")
+            last_type = entry_type
+            width = entry_width
         spans.append((entry.address, width))
         if len(spans) > _MAX_SPANS:
             raise ValueError("relocation span limit exceeded")

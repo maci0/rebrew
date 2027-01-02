@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** ELF relocation parsing reuses the width of consecutive entries of the same type.
 - **Performance:** Relocation span validation reuses section bounds and skips deduplication for already-unique PE sites.
 - **Performance:** Relocation range queries emit sorted unique byte offsets in one pass over the intersecting spans.
 - **Performance:** PE relocation parsing reuses type names for consecutive entries of the same kind.
