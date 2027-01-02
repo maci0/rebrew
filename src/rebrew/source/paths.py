@@ -32,15 +32,20 @@ def rebase_includes(text: str, source_dir: Path, output_dir: Path) -> str:
     if resolved_path(source_dir) == resolved_output:
         return text
     edits: list[tuple[int, int, str]] = []
+    rebased_names: dict[str, str | None] = {}
     for match in _INCLUDE_SCAN_RE.finditer(text):
         name = match.group(1)
-        if name is None or Path(name).is_absolute():
+        if name is None:
             continue
-        target = resolved_path(source_dir / name)
-        if not target.is_file():
-            continue
-        rebased = Path(os.path.relpath(target, resolved_output)).as_posix()
-        edits.append((match.start(1), match.end(1), rebased))
+        if name not in rebased_names:
+            rebased = None
+            if not Path(name).is_absolute():
+                target = resolved_path(source_dir / name)
+                if target.is_file():
+                    rebased = Path(os.path.relpath(target, resolved_output)).as_posix()
+            rebased_names[name] = rebased
+        if (rebased := rebased_names[name]) is not None:
+            edits.append((match.start(1), match.end(1), rebased))
     if not edits:
         return text
     parts: list[str] = []
