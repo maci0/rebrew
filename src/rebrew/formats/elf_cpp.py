@@ -143,6 +143,20 @@ class ELFImage:
         """Read an unsigned 32-bit integer at virtual address *va*."""
         return self._read_scalar(va, 4, self._u32_struct)
 
+    def _read_u32_row(self, va: int, count: int) -> tuple[int, ...]:
+        end = va + count * 4
+        for base, seg_len, data in self._segments:
+            segment_end = base + seg_len
+            if va < segment_end and base < end:
+                if base <= va and end <= segment_end:
+                    return struct.unpack_from(
+                        f"{self._u32_struct.format[0]}{count}I", data, va - base
+                    )
+                # A partial overlap can provide earlier words before a later
+                # segment covers the rest. Preserve the individual lookup order.
+                break
+        return tuple(self.read_u32(va + i * 4) or 0 for i in range(count))
+
     def read_i32(self, va: int) -> int | None:
         """Read a signed 32-bit integer at virtual address *va*."""
         return self._read_scalar(va, 4, self._i32_struct)
@@ -607,14 +621,9 @@ def extract_qt4_metaobjects(
         elif super_va:
             super_name = f"0x{super_va:08x}"
 
-        ci_count = img.read_u32(data_va + 8) or 0
-        ci_off = img.read_u32(data_va + 12) or 0
-        m_count = img.read_u32(data_va + 16) or 0
-        m_off = img.read_u32(data_va + 20) or 0
-        p_count = img.read_u32(data_va + 24) or 0
-        p_off = img.read_u32(data_va + 28) or 0
-        e_count = img.read_u32(data_va + 32) or 0
-        e_off = img.read_u32(data_va + 36) or 0
+        ci_count, ci_off, m_count, m_off, p_count, p_off, e_count, e_off = img._read_u32_row(
+            data_va + 8, 8
+        )
 
         # Methods share parameter, return type, and tag offsets in this table.
         read_string = partial(_qt4_str, img, stringdata_va)
@@ -640,11 +649,7 @@ def extract_qt4_metaobjects(
         if m_count <= 2048 and m_off > 0:
             for i in range(m_count):
                 base = data_va + (m_off + 5 * i) * 4
-                sig_i = img.read_u32(base) or 0
-                prm_i = img.read_u32(base + 4) or 0
-                ret_i = img.read_u32(base + 8) or 0
-                tag_i = img.read_u32(base + 12) or 0
-                flg = img.read_u32(base + 16) or 0
+                sig_i, prm_i, ret_i, tag_i, flg = img._read_u32_row(base, 5)
                 mtype = flg & 0x0C
                 kind = "signal" if mtype == 0x04 else ("slot" if mtype == 0x08 else "method")
                 info.methods.append(
@@ -661,9 +666,7 @@ def extract_qt4_metaobjects(
         if p_count <= 512 and p_off > 0:
             for i in range(p_count):
                 base = data_va + (p_off + 3 * i) * 4
-                nm_i = img.read_u32(base) or 0
-                tp_i = img.read_u32(base + 4) or 0
-                flg = img.read_u32(base + 8) or 0
+                nm_i, tp_i, flg = img._read_u32_row(base, 3)
                 info.properties.append(
                     QtPropertyMeta(
                         name=_qt4_str(img, stringdata_va, nm_i),

@@ -138,6 +138,20 @@ def synthetic_elf(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return out
 
 
+class TestELFImageNumericRows:
+    def test_overlapping_segment_preserves_first_mapped_word(self) -> None:
+        import struct
+
+        image = ELFImage.__new__(ELFImage)
+        image._u32_struct = struct.Struct("<I")
+        image._segments = [
+            (4, 4, struct.pack("<I", 7)),
+            (0, 12, struct.pack("<III", 1, 2, 3)),
+        ]
+
+        assert image._read_u32_row(0, 3) == (1, 7, 3)
+
+
 def test_library_extractors_and_emitters(synthetic_elf: Path, tmp_path: Path) -> None:
     img = ELFImage(synthetic_elf)
     dw = extract_dwarf(synthetic_elf, is_arm=img.is_arm)

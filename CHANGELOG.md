@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Qt 4 metadata reads contiguous numeric rows with one segment lookup.
 - **Performance:** Qt 4 metadata extraction caches repeated method and property strings in larger tables.
 - **Performance:** ELF string reads reuse the requested end offset for the byte search and slice.
 - **Performance:** ELF pointer resolution uses one lookup per relocation address and returns unpacked integers directly.
