@@ -1098,29 +1098,30 @@ def _collect_hygiene(
         recs.extend(recommend_shared_twins(twins))
 
     with _lane("data-status"):
-        from rebrew.metadata.data import load_data_metadata, module_visible_to_target
+        from rebrew.metadata.data import load_data_metadata, module_visible_in_scope, target_scope
 
         data_doc = shared_data_metadata
         if data_doc is None:
             data_doc = load_data_metadata(cfg.metadata_dir, deepcopy=False)
-        visible_data = [
-            (module, va, fields)
-            for (module, va), fields in data_doc.items()
-            if module_visible_to_target(module, cfg)
-        ]
-        drift = [
-            (module, va, str(fields.get("name") or f"DAT_{va:08x}"))
-            for module, va, fields in visible_data
-            if str(fields.get("status") or "").upper() == "DRIFT"
-        ]
+        scope = target_scope(cfg)
+        visibility: dict[str, bool] = {}
+        visible_get = visibility.get
+        drift: list[tuple[str, int, str]] = []
+        unchecked: list[tuple[str, int, str]] = []
+        for (module, va), fields in data_doc.items():
+            visible = visible_get(module)
+            if visible is None:
+                visible = module_visible_in_scope(module, scope)
+                visibility[module] = visible
+            if visible:
+                verdict = str(fields.get("status") or "").upper()
+                if verdict == "DRIFT":
+                    drift.append((module, va, str(fields.get("name") or f"DAT_{va:08x}")))
+                elif verdict in ("", "UNCHECKED"):
+                    unchecked.append((module, va, str(fields.get("name") or f"DAT_{va:08x}")))
         rec = recommend_data_drift(drift)
         if rec:
             recs.append(rec)
-        unchecked = [
-            (module, va, str(fields.get("name") or f"DAT_{va:08x}"))
-            for module, va, fields in visible_data
-            if str(fields.get("status") or "").upper() in ("", "UNCHECKED")
-        ]
         start = recommend_start_data(unchecked)
         if start:
             recs.append(start)

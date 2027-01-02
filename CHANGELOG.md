@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Recommendations collect drift and unchecked data in one pass and reuse target visibility by module.
 - **Performance:** PDB export snapshots the target scope and reuses visibility decisions while collecting data symbols.
 - **Performance:** Todo reuses target visibility decisions for rows in the same module when collecting data drift.
 - **Performance:** Todo aggregates cached extern declarations in batches when counting callers.
