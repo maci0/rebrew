@@ -122,7 +122,8 @@ class NeSlice:
 def walk_fixup_chain(raw: bytes, location: int) -> Iterator[int]:
     """Yield source words in a relocation chain, bounded by the segment and cycles."""
     seen: set[int] = set()
-    while location != CHAIN_END and 0 <= location <= len(raw) - 2 and location not in seen:
+    last_word = len(raw) - 2
+    while location != CHAIN_END and 0 <= location <= last_word and location not in seen:
         yield location
         seen.add(location)
         location = u16(raw, location)
