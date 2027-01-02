@@ -396,25 +396,29 @@ def parse_coff_obj(
                 dir32_entries.get(section_idx, {}),
             )
         ordered = sorted(starts)
-        by_value = sorted(((sym.value, name) for sym, name in section_syms), key=lambda row: row[0])
+        content_len = len(content)
+        ends = dict(zip(ordered, [*ordered[1:], content_len], strict=True))
+        # Only classified sections can contain labels between function starts.
+        by_value = (
+            sorted(((sym.value, name) for sym, name in section_syms), key=lambda row: row[0])
+            if section_idx in needs_starts
+            else []
+        )
         values = [value for value, _ in by_value]
         addresses = [row[0] for row in relocations]
-        content_len = len(content)
-        ordered_len = len(ordered)
         for sym, sym_name in section_syms:
-            if sym.value not in starts:
-                continue
             func_start = sym.value
-            idx = bisect.bisect_right(ordered, func_start)
-            func_end = ordered[idx] if idx < ordered_len else content_len
+            func_end = ends.get(func_start)
             # No size floor: an inline COMDAT can be 3 bytes (mov eax, ecx; ret).
             # Callers apply their own minimum (FLIRT patterns, MIN_BYTES).
-            if func_end > content_len or func_end <= func_start:
+            if func_end is None or func_end > content_len or func_end <= func_start:
                 continue
-            inside = by_value[
-                bisect.bisect_right(values, func_start) : bisect.bisect_left(values, func_end)
-            ]
-            labels = {value - func_start: name for value, name in inside}
+            labels = {}
+            if by_value:
+                inside = by_value[
+                    bisect.bisect_right(values, func_start) : bisect.bisect_left(values, func_end)
+                ]
+                labels = {value - func_start: name for value, name in inside}
             # Relocation byte offsets, expanded to the full fixup width.
             reloc_offsets: set[int] = set()
             self_relocations: dict[int, int] = {}
