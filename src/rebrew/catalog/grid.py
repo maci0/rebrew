@@ -139,6 +139,7 @@ def count_statuses(by_va: dict[int, list[SourceBinding]]) -> dict[str, int]:
     """
     counters = dict.fromkeys((group[0] for group in _STATUS_PRIORITY), 0)
     status_counters_get = _STATUS_COUNTERS.get
+    status_rank_get = _STATUS_RANK.get
     for vas in by_va.values():
         if len(vas) == 1:
             e = vas[0]
@@ -155,22 +156,20 @@ def count_statuses(by_va: dict[int, list[SourceBinding]]) -> dict[str, int]:
                 counters[counter] += 1
             continue
         has_fn = False
-        statuses: set[str] = set()
+        best_rank = _STATUS_RANK_UNKNOWN
         for e in vas:
             if type(e) is dict:
                 if e.get("is_function", True):
                     has_fn = True
-                statuses.add(e["status"])
+                status = e["status"]
             else:
                 if e.is_function:
                     has_fn = True
-                statuses.add(e.status)
-        if not has_fn:
-            continue
-        for status_group in _STATUS_PRIORITY:
-            if not statuses.isdisjoint(status_group):
-                counters[status_group[0]] += 1
-                break
+                status = e.status
+            if best_rank and (rank := status_rank_get(status, _STATUS_RANK_UNKNOWN)) < best_rank:
+                best_rank = rank
+        if has_fn and best_rank < _STATUS_RANK_UNKNOWN:
+            counters[_STATUS_PRIORITY[best_rank][0]] += 1
     return counters
 
 

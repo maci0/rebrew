@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Catalog status counts track the highest-priority binding directly at shared addresses.
 - **Performance:** Catalog globals skip unbound declarations before sorting and use stored sizes without estimating their types.
 - **Performance:** Jump-table layout skips borrow-branch indexing when there are no indexed dispatches.
 - **Performance:** Graded alignment scores identical normalized streams directly when there is no relocation evidence.
