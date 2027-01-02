@@ -78,6 +78,26 @@ class TestParseArchiveBytes:
             parse_archive_bytes(data, "fixture.a", member_filter={"keep.o"}.__contains__)
         ) == [("keep.o", b"keep")]
 
+    def test_prefix_filter_stops_at_the_member_body_boundary(self) -> None:
+        data = (
+            b"!<arch>\n"
+            + _member(b"short.o/", b"a")
+            + _member(b"match.o/", b"a\nmatch")
+            + _member(b"ignored.o/", b"a\nother")
+        )
+        assert list(parse_archive_bytes(data, "fixture.a", member_prefixes=(b"a\n",))) == [
+            ("match.o", b"a\nmatch"),
+            ("ignored.o", b"a\nother"),
+        ]
+        assert list(
+            parse_archive_bytes(
+                data,
+                "fixture.a",
+                member_filter={"match.o", "short.o"}.__contains__,
+                member_prefixes=(b"a\n",),
+            )
+        ) == [("match.o", b"a\nmatch")]
+
     def test_filter_still_checks_unselected_member_bounds(self) -> None:
         data = b"!<arch>\n" + _member(b"skip.o/", b"short", size=b"20")
         with pytest.raises(ValueError, match="truncated archive member"):
@@ -162,6 +182,8 @@ class TestOmfArchive:
         ]
         assert inspect_archive(path, wanted={"missing"}) == []
         assert inspect_archive(path, wanted={"demo1"}) == inspect_archive(path)
+        import_rows = inspect_archive(path, imports_only=True)
+        assert import_rows == [dict(inspect_archive(path)[0], code_symbols=[])]
         assert index_library(path)["_demo"] == [
             ("borland.lib:demo1", code, {1, 2, 3, 4, 6, 7, 8, 9})
         ]

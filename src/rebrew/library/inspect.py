@@ -207,7 +207,12 @@ def inspect_archive(
     """
     rows = []
     member_filter = partial(_member_selected, wanted=wanted) if wanted else None
-    members = parse_archive(str(path), allow_omf=True, member_filter=member_filter)
+    members = parse_archive(
+        str(path),
+        allow_omf=True,
+        member_filter=member_filter,
+        member_prefixes=(_IMPORT_SIGNATURE, b"\x80", b"\x82") if imports_only else (),
+    )
     try:
         for member, body in members:
             if body[:4] == _IMPORT_SIGNATURE:

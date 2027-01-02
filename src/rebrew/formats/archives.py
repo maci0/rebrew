@@ -97,7 +97,7 @@ def _resolve_member_name(
 
 
 def _omf_archive_members(
-    data: bytes | mmap.mmap, path: str, member_filter: Callable[[str], bool] | None
+    data: bytes | mmap.mmap, path: str, keep_member: Callable[[str, int, int], bool] | None
 ) -> Iterator[tuple[str, bytes]]:
     """Walk page-aligned modules up to LIBEND (TIS OMF, Appendix 2)."""
     page = int.from_bytes(data[1:3], "little") + 3
@@ -129,7 +129,7 @@ def _omf_archive_members(
                     break
                 name = decode_binary_name(data[pos + 4 : end - 1])
             elif kind in {0x8A, 0x8B}:
-                if member_filter is None or member_filter(name):
+                if keep_member is None or keep_member(name, start, end):
                     yield name, data[start:end]
                 pos = (end + page - 1) & -page
                 module_end = True
@@ -141,7 +141,11 @@ def _omf_archive_members(
 
 
 def parse_archive(
-    lib_path: str, *, allow_omf: bool = False, member_filter: Callable[[str], bool] | None = None
+    lib_path: str,
+    *,
+    allow_omf: bool = False,
+    member_filter: Callable[[str], bool] | None = None,
+    member_prefixes: tuple[bytes, ...] = (),
 ) -> Generator[tuple[str, bytes]]:
     """Parse an ar archive (.lib / .a) and yield (member_name, obj_data).
 
@@ -151,7 +155,7 @@ def parse_archive(
     skipped. COFF NUL-terminated and GNU ``/\n``-terminated long names are
     resolved before yielding their object bodies.  A malformed header, size,
     long-name reference or truncated member raises :class:`ValueError`.
-    A member filter selects names before their verified payload spans are copied.
+    Filters can select names and byte prefixes before member bodies are copied.
 
     The file is memory-mapped rather than ``read_bytes``'d: a multi-hundred-MB
     ``.lib`` stays in the page cache instead of a second contiguous Python
@@ -169,7 +173,11 @@ def parse_archive(
             raise ValueError(f"{lib_path} is not a valid archive")
         with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
             yield from parse_archive_bytes(
-                mapped, lib_path, allow_omf=allow_omf, member_filter=member_filter
+                mapped,
+                lib_path,
+                allow_omf=allow_omf,
+                member_filter=member_filter,
+                member_prefixes=member_prefixes,
             )
 
 
@@ -179,15 +187,27 @@ def parse_archive_bytes(
     *,
     allow_omf: bool = False,
     member_filter: Callable[[str], bool] | None = None,
+    member_prefixes: tuple[bytes, ...] = (),
 ) -> Iterator[tuple[str, bytes]]:
     """Read members from the same archive bytes a caller can fingerprint."""
+
+    prefix_width = max(map(len, member_prefixes), default=0)
+
+    def accepts(name: str, start: int, end: int) -> bool:
+        if member_filter is not None and not member_filter(name):
+            return False
+        return not member_prefixes or data[start : min(end, start + prefix_width)].startswith(
+            member_prefixes
+        )
+
+    keep_member = accepts if member_filter is not None or member_prefixes else None
 
     if data[:1] == b"\xf0":
         if not allow_omf:
             raise ValueError(
                 f"{lib_path}: OMF library unsupported here. Try rebrew library inspect."
             )
-        yield from _omf_archive_members(data, lib_path, member_filter)
+        yield from _omf_archive_members(data, lib_path, keep_member)
         return
 
     # Slice compare: ``mmap.mmap`` has no ``startswith``.
@@ -249,7 +269,7 @@ def parse_archive_bytes(
                 name = name_bytes.decode()
             except UnicodeDecodeError:
                 name = decode_binary_name(name_field).rstrip("/")
-            if member_filter is None or member_filter(name):
+            if keep_member is None or keep_member(name, member_start, member_end):
                 yield name, data[member_start:member_end]
             continue
 
@@ -345,7 +365,7 @@ def parse_archive_bytes(
                     name = long_bytes.decode("ascii")
                 except UnicodeDecodeError:
                     name = decode_binary_name(long_bytes)
-            if member_filter is None or member_filter(name):
+            if keep_member is None or keep_member(name, member_start, member_end):
                 yield name, data[member_start:member_end]
             continue
 
@@ -354,7 +374,7 @@ def parse_archive_bytes(
         )
         if resolved is None:
             continue
-        if member_filter is None or member_filter(resolved):
+        if keep_member is None or keep_member(resolved, member_start, member_end):
             yield resolved, data[member_start:member_end]
 
 

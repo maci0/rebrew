@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Imports-only library inspection checks member prefixes before copying payloads.
 - **Performance:** COFF loading reads the raw symbol table for names only when LIEF leaves a name empty.
 - **Performance:** Library inspection checks member names before copying unselected archive payloads.
 - **Performance:** Data definition fingerprints reuse the canonical JSON encoder and build the serialized fields directly.
