@@ -14,6 +14,7 @@ lazy import bisect
 lazy import math
 lazy import unicodedata
 lazy from collections.abc import Callable, Iterator
+lazy from itertools import accumulate
 lazy from operator import itemgetter
 lazy from pathlib import Path
 
@@ -1561,26 +1562,18 @@ def span_is_copied(va: int, size: int, copied: list[tuple[int, int]]) -> bool:
 
 
 def copied_span_index(copied: list[tuple[int, int]]) -> Callable[[int, int], bool]:
-    """Return an O(log n) ``span_is_copied`` probe over *copied*, sorted once.
-
-    The closure captures the sorted ranges and their starts; each probe
-    binary-searches the last range starting at or before ``va`` — the only
-    range that can contain ``[va, va+size)`` when ranges are disjoint.
-    Overlapping ranges fall back to the linear predicate so a probe whose
-    containing range is not the last starter still answers correctly.
-    """
+    """Index whether a probe is wholly contained in any one copied range."""
     ordered = sorted(copied)
     starts = [lo for lo, _hi in ordered]
-    disjoint = all(prev[1] <= nxt[0] for prev, nxt in pairwise(ordered))
+    # Among ranges starting at or before the probe, the furthest end
+    # suffices to test containment, including nested or overlapping ranges.
+    ends = list(accumulate((hi for _lo, hi in ordered), max))
 
     def contains(va: int, size: int) -> bool:
-        if size <= 0 or not ordered:
+        if size <= 0:
             return False
-        end = va + size
-        if not disjoint:
-            return any(lo <= va and end <= hi for lo, hi in ordered)
         index = bisect.bisect_right(starts, va) - 1
-        return index >= 0 and end <= ordered[index][1]
+        return index >= 0 and va + size <= ends[index]
 
     return contains
 

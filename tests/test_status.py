@@ -2222,12 +2222,12 @@ class TestCopiedSpanIndex:
         ]:
             assert contains(va, size) == span_is_copied(va, size, copied)
 
-    def test_overlapping_ranges_fall_back(self) -> None:
+    def test_overlapping_ranges_require_containment_by_one_range(self) -> None:
         from rebrew.status.collect import copied_span_index, span_is_copied
 
-        copied = [(0, 100), (50, 60), (200, 300)]
+        copied = [(0, 100), (50, 60), (80, 110), (200, 300)]
         contains = copied_span_index(copied)
-        for va, size in [(10, 5), (55, 3), (95, 10), (250, 10), (150, 5)]:
+        for va, size in [(10, 5), (55, 20), (45, 60), (95, 10), (250, 10), (150, 5)]:
             assert contains(va, size) == span_is_copied(va, size, copied)
 
     def test_empty(self) -> None:

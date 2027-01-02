@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Status and todo use binary search for copied data ranges even when the ranges overlap.
 - **Performance:** Status walks code gaps from ordered function extents without merging or clipping the same ranges twice.
 - **Performance:** Data section summaries merge byte ranges before clipping the union to section bounds.
 - **Performance:** `rebrew data resolve` sweeps overlapping allocations once across a batch of address probes.
