@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Long instruction comparisons skip alignment when the streams share no three-instruction sequence and the minimum run is at least three.
 - **Performance:** Section lookups check the row's name directly and scan by identity only for aliased or unnamed rows.
 - **Performance:** File-backed byte reads reuse the loaded image and calculated end offset for bounds checking and slicing.
 - **Performance:** Zero-address section checks avoid constructing and searching a list of mapped sections.

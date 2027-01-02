@@ -123,6 +123,18 @@ class TestFindCommonRuns:
     def test_empty_side_yields_no_runs(self) -> None:
         assert find_common_runs([], _insns(EPILOGUE)) == []
 
+    def test_long_streams_with_only_short_runs(self) -> None:
+        left = _keyed("abcd" * 64, 0x1000)
+        right = _keyed("acbd" * 64, 0x2000)
+        assert find_common_runs(left, right, min_run=3) == []
+        assert max(run.length for run in find_common_runs(left, right, min_run=2)) == 2
+
+    def test_long_streams_keep_a_run_at_the_end(self) -> None:
+        left = _keyed("abcd" * 64 + "wxyz", 0x1000)
+        right = _keyed("acbd" * 63 + "acbe" + "wxyz", 0x2000)
+        runs = find_common_runs(left, right)
+        assert [(run.left_va, run.right_va, run.length) for run in runs] == [(0x1100, 0x2100, 4)]
+
     def test_oversized_pair_is_refused(self) -> None:
         big = [
             NormalizedInsn(va=0x1000 + i, size=1, text="nop", key=f"nop{i}")

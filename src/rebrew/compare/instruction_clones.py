@@ -803,13 +803,21 @@ def find_common_runs(
 
     # A common prefix covering one stream is already the earliest possible
     # longest block. Match the terminal empty block that difflib reports.
-    blocks = (
-        [(0, 0, width), (len(left), len(right), 0)]
-        if complete_prefix
-        else difflib.SequenceMatcher(
+    if complete_prefix:
+        blocks = [(0, 0, width), (len(left), len(right), 0)]
+    else:
+        # Every qualifying run of three or more instructions contains a
+        # shared triple. Check long streams before the quadratic alignment,
+        # which is especially costly when isolated instructions repeat.
+        if width >= 256 and min_run >= 3 and left_keys[:3] != right_keys[:3]:
+            left_triples = set(zip(left_keys, left_keys[1:], left_keys[2:], strict=False))
+            if left_triples.isdisjoint(
+                zip(right_keys, right_keys[1:], right_keys[2:], strict=False)
+            ):
+                return []
+        blocks = difflib.SequenceMatcher(
             None, left_keys, right_keys, autojunk=False
         ).get_matching_blocks()
-    )
     runs: list[MatchRun] = []
     for a, b, size in blocks:
         if size < min_run:
