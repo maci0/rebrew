@@ -791,14 +791,27 @@ def find_common_runs(
     if not left or not right or len(left) < min_run or len(right) < min_run:
         return []
 
-    matcher = difflib.SequenceMatcher(
-        None,
-        [insn.key for insn in left],
-        [insn.key for insn in right],
-        autojunk=False,
+    left_keys = [insn.key for insn in left]
+    right_keys = [insn.key for insn in right]
+    width = min(len(left_keys), len(right_keys))
+    if len(left_keys) < len(right_keys):
+        complete_prefix = left_keys == right_keys[:width]
+    elif len(left_keys) > len(right_keys):
+        complete_prefix = left_keys[:width] == right_keys
+    else:
+        complete_prefix = left_keys == right_keys
+
+    # A common prefix covering one stream is already the earliest possible
+    # longest block. Match the terminal empty block that difflib reports.
+    blocks = (
+        [(0, 0, width), (len(left), len(right), 0)]
+        if complete_prefix
+        else difflib.SequenceMatcher(
+            None, left_keys, right_keys, autojunk=False
+        ).get_matching_blocks()
     )
     runs: list[MatchRun] = []
-    for a, b, size in matcher.get_matching_blocks():
+    for a, b, size in blocks:
         if size < min_run:
             continue
         chunk = left[a : a + size]

@@ -62,6 +62,16 @@ class TestFindCommonRuns:
         assert runs[0].right_va == 0x1000 + 5  # after `mov eax, 1`
         assert runs[0].instructions[0] == "push ebp"
 
+    @pytest.mark.parametrize(
+        ("left_keys", "right_keys"), [("abab", "abab"), ("abab", "abababab"), ("abababab", "abab")]
+    )
+    def test_complete_prefix_uses_earliest_addresses(self, left_keys: str, right_keys: str) -> None:
+        left = _keyed(left_keys, 0x1000)
+        right = _keyed(right_keys, 0x2000)
+        runs = find_common_runs(left, right, min_run=2)
+        assert [(run.left_va, run.right_va, run.length) for run in runs] == [(0x1000, 0x2000, 4)]
+        assert runs[0].instructions == [insn.text for insn in left[:4]]
+
     def test_no_common_run(self) -> None:
         left = _insns(PROLOGUE + EPILOGUE)
         right = _insns(UNRELATED)
