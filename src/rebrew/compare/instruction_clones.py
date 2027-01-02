@@ -181,6 +181,22 @@ _MODRM_REGISTER_TEXT = {
     for opcode, (mnemonic, reg_is_dst) in _MODRM_REG_RM_OPS.items()
 }
 
+# In displacement-free memory forms, ESP uses the literal 0x24 SIB byte.
+_MODRM_MEMORY_TEXT = {
+    opcode: (
+        f"{mnemonic} R, dword ptr [R]" if reg_is_dst else f"{mnemonic} dword ptr [R], R",
+        tuple(
+            f"{mnemonic} {reg}, dword ptr [{rm}]"
+            if reg_is_dst
+            else f"{mnemonic} dword ptr [{rm}], {reg}"
+            for reg in _REG32
+            for rm in _REG32
+        ),
+    )
+    for opcode, (mnemonic, reg_is_dst) in _MODRM_REG_RM_OPS.items()
+}
+
+
 _UNPACK_I32 = struct.Struct("<i").unpack_from
 _UNPACK_U32 = struct.Struct("<I").unpack_from
 _UNPACK_U16 = struct.Struct("<H").unpack_from
@@ -259,6 +275,7 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
     grp1_mnems = X86_32_GRP1_MNEMS
     modrm_ops = _MODRM_REG_RM_OPS
     modrm_register_text = _MODRM_REGISTER_TEXT
+    modrm_memory_text = _MODRM_MEMORY_TEXT
     unpack_i32 = _UNPACK_I32
     unpack_u32 = _UNPACK_U32
     unpack_u16 = _UNPACK_U16
@@ -291,46 +308,13 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
             rm = modrm & 7
             if mod == 0:
                 if rm not in (4, 5):
-                    rm_r = reg32[rm]
-                    if reg_is_dst:
-                        append(
-                            insn_cls(
-                                cur_va,
-                                2,
-                                f"{mnem} {reg_r}, dword ptr [{rm_r}]",
-                                f"{mnem} R, dword ptr [R]",
-                            )
-                        )
-                    else:
-                        append(
-                            insn_cls(
-                                cur_va,
-                                2,
-                                f"{mnem} dword ptr [{rm_r}], {reg_r}",
-                                f"{mnem} dword ptr [R], R",
-                            )
-                        )
+                    key, texts = modrm_memory_text[op0]
+                    append(insn_cls(cur_va, 2, texts[modrm], key))
                     pos += 2
                     continue
                 if rm == 4 and pos + 3 <= code_len and code[pos + 2] == 0x24:
-                    if reg_is_dst:
-                        append(
-                            insn_cls(
-                                cur_va,
-                                3,
-                                f"{mnem} {reg_r}, dword ptr [esp]",
-                                f"{mnem} R, dword ptr [R]",
-                            )
-                        )
-                    else:
-                        append(
-                            insn_cls(
-                                cur_va,
-                                3,
-                                f"{mnem} dword ptr [esp], {reg_r}",
-                                f"{mnem} dword ptr [R], R",
-                            )
-                        )
+                    key, texts = modrm_memory_text[op0]
+                    append(insn_cls(cur_va, 3, texts[modrm], key))
                     pos += 3
                     continue
                 if rm == 5 and pos + 6 <= code_len:
