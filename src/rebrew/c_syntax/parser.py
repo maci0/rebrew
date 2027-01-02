@@ -3867,9 +3867,8 @@ def type_from_declaration(decl: str, var_name: str) -> str | None:
     return result.strip() or None
 
 
-def _on_directive_line(text: str, pos: int) -> bool:
+def _on_directive_line(text: str, pos: int, line_start: int) -> bool:
     """Whether *pos* sits on a preprocessor directive line or one of its continuations."""
-    line_start = text.rfind("\n", 0, pos) + 1
     while not text[line_start:pos].lstrip(" \t").startswith("#"):
         line_end = line_start - 1
         if line_end > 0 and text[line_end - 1] == "\r":
@@ -3881,6 +3880,22 @@ def _on_directive_line(text: str, pos: int) -> bool:
     return True
 
 
+def _directive_line_checker(source: str) -> Callable[[int], bool]:
+    """Reuse a line's directive status for successive token starts in source order."""
+    previous_pos = 0
+    is_directive = False
+
+    def check(pos: int) -> bool:
+        nonlocal previous_pos, is_directive
+        newline = source.rfind("\n", previous_pos, pos)
+        if newline >= 0 or previous_pos == 0:
+            is_directive = _on_directive_line(source, pos, newline + 1)
+        previous_pos = pos
+        return is_directive
+
+    return check
+
+
 def _mask_cc(source: str) -> str:
     """Hide compiler extensions while retaining AST byte offsets in the original text.
 
@@ -3890,12 +3905,10 @@ def _mask_cc(source: str) -> str:
     has_directive = "#" in source
     if _has_cc_keyword(source):
         if has_directive:
-            original = source
+            cc_is_directive = _directive_line_checker(source)
             source = _CC_PATTERN.sub(
                 lambda match: (
-                    match[0]
-                    if _on_directive_line(original, match.start())
-                    else _blank_cc_match(match)
+                    match[0] if cc_is_directive(match.start()) else _blank_cc_match(match)
                 ),
                 source,
             )
@@ -3904,8 +3917,10 @@ def _mask_cc(source: str) -> str:
     if "__declspec" not in source:
         return source
 
+    declspec_is_directive = _directive_line_checker(source) if has_directive else None
+
     def blank(text: str, start: int) -> str:
-        if has_directive and _on_directive_line(source, start):
+        if declspec_is_directive is not None and declspec_is_directive(start):
             return text
         if text.isascii() and "\n" not in text and "\r" not in text:
             return " " * len(text)
