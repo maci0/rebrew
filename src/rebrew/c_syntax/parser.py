@@ -3887,19 +3887,25 @@ def _mask_cc(source: str) -> str:
     Directive lines keep their text: a ``#define`` whose whole value was blanked
     has no value token, and the grammar takes the next line as its value.
     """
+    has_directive = "#" in source
     if _has_cc_keyword(source):
-        original = source
-        source = _CC_PATTERN.sub(
-            lambda match: (
-                match[0] if _on_directive_line(original, match.start()) else _blank_cc_match(match)
-            ),
-            source,
-        )
+        if has_directive:
+            original = source
+            source = _CC_PATTERN.sub(
+                lambda match: (
+                    match[0]
+                    if _on_directive_line(original, match.start())
+                    else _blank_cc_match(match)
+                ),
+                source,
+            )
+        else:
+            source = _CC_PATTERN.sub(_blank_cc_match, source)
     if "__declspec" not in source:
         return source
 
     def blank(text: str, start: int) -> str:
-        if _on_directive_line(source, start):
+        if has_directive and _on_directive_line(source, start):
             return text
         if text.isascii() and "\n" not in text and "\r" not in text:
             return " " * len(text)
