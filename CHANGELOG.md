@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Data definition fingerprints reuse the canonical JSON encoder and build the serialized fields directly.
 - **Performance:** Data section extraction reuses immutable zero-filled buffers for repeated symbol sizes.
 - **Performance:** Data verification reads typed metadata rows directly for byte extraction and comparison.
 - **Performance:** Data verification searches for the first mismatch using direct byte-prefix comparisons.

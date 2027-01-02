@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 lazy import contextlib
 lazy import hashlib
@@ -20,6 +21,7 @@ lazy import os
 lazy import unicodedata
 lazy from collections.abc import Iterator
 lazy from datetime import datetime
+lazy from json import JSONEncoder
 lazy from pathlib import Path
 
 lazy import tomlkit
@@ -1280,19 +1282,9 @@ def merge_into_data_binding(
     return ann
 
 
-#: Fields a stored data verdict was measured against. ``size``, ``type`` and
-#: ``section`` bound the bytes; ``storage_kind``, ``backing`` and
-#: ``link_symbol`` place them (an alias follows its backing object, a span its
-#: section, a named symbol its link map entry). Labels, notes and edit stamps
-#: change neither.
-_DEFINITION_HASH_FIELDS: tuple[str, ...] = (
-    "size",
-    "type",
-    "section",
-    "storage_kind",
-    "backing",
-    "link_symbol",
-)
+@lru_cache(maxsize=1)
+def _definition_encoder() -> JSONEncoder:
+    return JSONEncoder(sort_keys=True)
 
 
 def data_definition_hash(
@@ -1300,21 +1292,26 @@ def data_definition_hash(
 ) -> str:
     """Fingerprint the canonical definition without its label, note or edit stamps.
 
-    Covers the extent fields and the placement fields.  A verdict whose
+    Size, type and section describe the extent. Storage kind, backing and
+    link symbol describe placement. A verdict whose
     ``definition_hash`` still matches was measured against the same extent and
     the same placement; a change to either moves the hash, so a reader that
     compares the stored hash (the binsync staleness check) sees the verdict as
     stale instead of trusting a placement the measurement never saw.
     """
-    import json
-
+    get = fields.get
     definition = {
         "module": module,
         "va": va,
         "arch": arch,
-        **{field: fields.get(field, "") for field in _DEFINITION_HASH_FIELDS},
+        "size": get("size", ""),
+        "type": get("type", ""),
+        "section": get("section", ""),
+        "storage_kind": get("storage_kind", ""),
+        "backing": get("backing", ""),
+        "link_symbol": get("link_symbol", ""),
     }
-    return hashlib.sha256(json.dumps(definition, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(_definition_encoder().encode(definition).encode("utf-8")).hexdigest()
 
 
 _SAVE_DATA_ORDER: tuple[str, ...] = ("file", "name", "kind", "type", "size", "section", "status")

@@ -682,3 +682,31 @@ class TestDataAddressOwners:
             ["buffer", "slot", "literal"],
         ]
         assert result[2]["owners"] is not result[5]["owners"]
+
+
+class TestDataDefinitionHash:
+    def test_keeps_the_canonical_json_bytes(self) -> None:
+        import json
+        from hashlib import sha256
+
+        from rebrew.metadata.data import data_definition_hash
+
+        definition = {
+            "module": "CAFÉ",
+            "va": 0x1000,
+            "arch": "x86_32",
+            "size": 8,
+            "type": {"z": "char", "a": "int"},
+            "section": ".data",
+            "storage_kind": "",
+            "backing": "",
+            "link_symbol": "",
+        }
+        fields = {
+            "size": definition["size"],
+            "type": definition["type"],
+            "section": definition["section"],
+            "name": "ignored",
+        }
+        expected = sha256(json.dumps(definition, sort_keys=True).encode("utf-8")).hexdigest()
+        assert data_definition_hash("CAFÉ", 0x1000, fields) == expected
