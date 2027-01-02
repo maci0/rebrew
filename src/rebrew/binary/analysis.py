@@ -2133,17 +2133,12 @@ def _scan_ascii(raw: bytes, va: int, section: str, min_len: int) -> list[StringE
 
 
 def _scan_utf16(raw: bytes, va: int, section: str, min_len: int) -> list[StringEntry]:
-    pat = _utf16_run(min_len)
-    return [
-        StringEntry(
-            va=va + m.start(),
-            size=m.end() - m.start(),
-            text=m.group()[::2].decode("ascii"),
-            kind="utf16",
-            section=section,
-        )
-        for m in pat.finditer(raw)
-    ]
+    out: list[StringEntry] = []
+    for match in _utf16_run(min_len).finditer(raw):
+        start, end = match.span()
+        text = raw[start:end:2].decode("ascii")
+        out.append(StringEntry(va + start, end - start, text, "utf16", section))
+    return out
 
 
 def string_refs(
