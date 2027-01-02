@@ -94,22 +94,27 @@ def pe_relocation_sites(info: BinaryInfo) -> dict[int, str]:
     Raises ``ValueError`` when the image does not parse as the loaded PE layout,
     a block is not page aligned, a site has conflicting types, or the span limit is exceeded.
     """
+    image_base = info.image_base
     binary = lief.PE.parse(io.BytesIO(info.data))
-    if binary is None or binary.optional_header.imagebase != info.image_base:
+    if binary is None or binary.optional_header.imagebase != image_base:
         raise ValueError("PE relocation image does not match its loaded layout")
-    kinds = lief.PE.RelocationEntry.BASE_TYPES
+    absolute = lief.PE.RelocationEntry.BASE_TYPES.ABS
     sites: dict[int, str] = {}
+    last_type = absolute
+    kind = ""
     for block in binary.relocations:
         if block.virtual_address % 4096:
             raise ValueError("PE relocation block is not page aligned")
         for entry in block.entries:
-            if entry.type == kinds.ABS:
+            entry_type = entry.type
+            if entry_type == absolute:
                 continue
-            address = info.image_base + entry.address
-            kind = entry.type.name
-            if address in sites and sites[address] != kind:
+            address = image_base + entry.address
+            if entry_type is not last_type:
+                kind = entry_type.name
+                last_type = entry_type
+            if sites.setdefault(address, kind) != kind:
                 raise ValueError(f"conflicting PE relocation types at {address:#x}")
-            sites[address] = kind
             if len(sites) > _MAX_SPANS:
                 raise ValueError("relocation span limit exceeded")
     return sites
