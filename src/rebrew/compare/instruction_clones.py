@@ -92,7 +92,7 @@ MAX_CLUSTER_CANDIDATES = 4000
 #: that jumps to 0x1000 and one that jumps to 0x2000 are the same thunk.
 #: Optional leading sign collapses Capstone ``-1`` / ``+0x10`` to ``IMM``
 #: (same key the hand decoder writes for signed imm8), not ``-IMM``.
-_IMMEDIATE_RE = re.compile(r"[+-]?(?:0x[0-9a-fA-F]+|\d+)\b")
+_IMMEDIATE_RE = re.compile(r"(?=[+\d-])[+-]?(?:0x[0-9a-fA-F]+|\d+)\b")
 # The earlier integer parse accepted a base prefix on the digits as well.
 _SOLE_HEX_RE = re.compile(r"[+-]?0x(?:0[xX])?[0-9a-fA-F]+")
 
