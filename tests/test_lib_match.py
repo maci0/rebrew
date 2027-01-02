@@ -583,6 +583,22 @@ class TestMatchBytesRelocGuard:
         match = match_leading_body if leading else match_bytes
         assert match(index, data) == [("plain", "a"), ("masked", "c")]
 
+    def test_partial_head_buckets_preserve_order_and_short_probes(self) -> None:
+        from rebrew.library.match import match_bytes, match_complete_body, match_leading_body
+
+        data = b"\x55\x8b" + b"\x42" * 10
+        index = {
+            "second_masked": [("a", b"\x55\xff" + data[2:], {1})],
+            "both_masked": [("b", b"\xff\xff" + data[2:], {0, 1})],
+            "exact": [("c", data, set())],
+            "first_masked": [("d", b"\xff\x8b" + data[2:], {0})],
+            "wrong_second": [("e", b"\xff\xfe" + data[2:], {0})],
+        }
+        expected = [(symbol, entries[0][0]) for symbol, entries in index.items()]
+        for match in (match_bytes, match_complete_body, match_leading_body):
+            assert match(index, data) == expected[:-1]
+        assert match_bytes(index, data[:1], min_bytes=1, min_fixed_fraction=0.0) == expected
+
     @pytest.mark.parametrize("length", [0, 1, 63, 64, 65, 128, 129])
     def test_padding_scan_stops_at_code_across_chunk_boundaries(self, length: int) -> None:
         from rebrew.library.match import _pad_start

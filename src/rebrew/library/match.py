@@ -411,9 +411,9 @@ def _record_match(
 #: Bucketed view of an Index: entries grouped by first-byte signature, with
 #: precomputed unmasked intervals, reloc upper bound, padding start, and
 #: in-body masked count so probes avoid per-candidate sorting and slicing.
-#: Bodies with a reloc at 0 or 1 sit in the wildcard bucket.
+#: A masked head byte uses -1 in the corresponding bucket key.
 _Entry = tuple[int, str, str, bytes, set[int], int, int, tuple[tuple[int, int], ...], int]
-_Buckets = dict[tuple[int, int], list[_Entry]]
+_Buckets = tuple[dict[tuple[int, int], list[_Entry]], bool]
 
 
 #: Memoized buckets for the last index object: doctor probes the same
@@ -432,18 +432,23 @@ _LAST_BUCKETS_LOCK = Lock()
 
 
 def _bucket_index(index: Index) -> _Buckets:
-    """Entries by (byte0, byte1); reloc-masked heads go to ``(-1, -1)``."""
+    """Group entries by the fixed bytes at the start of each body."""
     global _LAST_BUCKETS
     total = sum(map(len, index.values()))
     with _LAST_BUCKETS_LOCK:
         cached = _LAST_BUCKETS
         if cached is not None and cached[0] is index and cached[1] == total:
             return cached[2]
-    buckets: _Buckets = {}
+    buckets: dict[tuple[int, int], list[_Entry]] = {}
+    has_partial = False
     seq = 0
     for sym, entries in index.items():
         for obj, body, relocs in entries:
-            key = (-1, -1) if len(body) < 2 or 0 in relocs or 1 in relocs else (body[0], body[1])
+            if len(body) >= 2:
+                key = (-1 if 0 in relocs else body[0], -1 if 1 in relocs else body[1])
+            else:
+                key = (-1, -1)
+            has_partial = has_partial or (key[0] < 0) != (key[1] < 0)
             intervals, max_reloc, in_body_masked = _build_unmasked_intervals(len(body), relocs)
             buckets.setdefault(key, []).append(
                 (
@@ -459,6 +464,7 @@ def _bucket_index(index: Index) -> _Buckets:
                 )
             )
             seq += 1
+    result = (buckets, has_partial)
     with _LAST_BUCKETS_LOCK:
         # A peer may have published buckets for this same index and total
         # while this build ran; keep one generation so interleaved probes
@@ -466,41 +472,29 @@ def _bucket_index(index: Index) -> _Buckets:
         raced = _LAST_BUCKETS
         if raced is not None and raced[0] is index and raced[1] == total:
             return raced[2]
-        _LAST_BUCKETS = (index, total, buckets)
-    return buckets
+        _LAST_BUCKETS = (index, total, result)
+    return result
 
 
-def _bucket_candidates(buckets: _Buckets, d0: int, d1: int) -> list[_Entry] | tuple[_Entry, ...]:
-    """Wildcard + exact-head entries, restored to index order by *seq*.
-
-    Insertion order is the verdict order callers and tests observe, so
-    the wildcard-first concatenation is re-sorted by the sequence stamped
-    at bucket build. When the wildcard bucket is empty (the common case),
-    the already-ordered exact bucket is returned directly without copying.
-    """
-    wild = buckets.get((-1, -1))
+def _bucket_candidates(indexed: _Buckets, d0: int, d1: int) -> list[_Entry] | tuple[_Entry, ...]:
+    """Return compatible buckets in original index order."""
+    buckets, has_partial = indexed
+    out: list[_Entry]
     if d0 >= 0 and d1 >= 0:
         exact = buckets.get((d0, d1))
-        if not wild:
+        first_masked = buckets.get((-1, d1)) if has_partial else None
+        second_masked = buckets.get((d0, -1)) if has_partial else None
+        both_masked = buckets.get((-1, -1))
+        if not (first_masked or second_masked or both_masked):
             return exact if exact is not None else ()
-        if not exact:
-            return wild
-        out = list(wild)
-        out.extend(exact)
-        out.sort(key=itemgetter(0))
-        return out
-    out = list(wild) if wild else []
-    if d0 >= 0:
-        for (b0, _b1), entries in buckets.items():
-            if b0 == d0:
-                out.extend(entries)
-    elif d1 >= 0:
-        for (_b0, b1), entries in buckets.items():
-            if b1 == d1:
+        out = []
+        for entries in (exact, first_masked, second_masked, both_masked):
+            if entries:
                 out.extend(entries)
     else:
-        for key, entries in buckets.items():
-            if key != (-1, -1):
+        out = []
+        for (b0, b1), entries in buckets.items():
+            if (d0 < 0 or b0 < 0 or b0 == d0) and (d1 < 0 or b1 < 0 or b1 == d1):
                 out.extend(entries)
     out.sort(key=itemgetter(0))
     return out
