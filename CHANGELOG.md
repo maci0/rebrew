@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Status walks code gaps from ordered function extents without merging or clipping the same ranges twice.
 - **Performance:** Data section summaries merge byte ranges before clipping the union to section bounds.
 - **Performance:** `rebrew data resolve` sweeps overlapping allocations once across a batch of address probes.
 - **Performance:** Bulk data metadata writes use the string encoder directly for TOML keys and scalar string fields.

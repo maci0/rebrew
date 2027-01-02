@@ -2778,13 +2778,15 @@ class TestAccounting:
             json.dumps(rows), encoding="utf-8"
         )
         walked: list[int] = []
-        clamp = collect._span_intervals
+        classify = collect._unattributed_intervals
 
-        def counted(text: bytes, text_va: int, spans: list[tuple[int, int]]) -> Any:
-            walked.append(len(spans))
-            return clamp(text, text_va, spans)
+        def counted(
+            text: bytes, text_va: int, intervals: list[tuple[int, int]], fill_bytes: bytes
+        ) -> tuple[int, list[tuple[int, int]]]:
+            walked.append(len(intervals))
+            return classify(text, text_va, intervals, fill_bytes)
 
-        monkeypatch.setattr(collect, "_span_intervals", counted)
+        monkeypatch.setattr(collect, "_unattributed_intervals", counted)
         body = json.dumps(
             {"project_dir": str(project), "sha256": hashlib.sha256(data).hexdigest()}
         ).encode()

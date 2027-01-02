@@ -14,6 +14,7 @@ lazy import bisect
 lazy import math
 lazy import unicodedata
 lazy from collections.abc import Callable, Iterator
+lazy from operator import itemgetter
 lazy from pathlib import Path
 
 lazy from rebrew.config import DEFAULT_CONTENT_WINDOW, ProjectConfig
@@ -1004,25 +1005,36 @@ def classify_unattributed_ranges(
     as an absolute ``(va, size)`` range so a caller can tell what the
     unattributed bytes are instead of only how many.
     """
-    intervals = _span_intervals(text, text_va, spans)
+    text_end = text_va + len(text)
+    intervals = sorted(
+        (va, end)
+        for va, size in spans
+        if size > 0 and va < text_end and (end := va + size) > text_va
+    )
+    return _unattributed_intervals(text, text_va, intervals, fill_bytes)
+
+
+def _unattributed_intervals(
+    text: bytes, text_va: int, intervals: list[tuple[int, int]], fill_bytes: bytes
+) -> tuple[int, list[tuple[int, int]]]:
+    """Classify gaps between ordered absolute intervals overlapping *text*."""
     padding = 0
     ranges: list[tuple[int, int]] = []
-    cursor = 0
-    # Sentinel end avoids building ``intervals + [(len, len)]`` on every call.
+    cursor = text_va
     for lo, hi in intervals:
         if lo > cursor:
-            chunk = text[cursor:lo]
+            chunk = text[cursor - text_va : lo - text_va]
             fill, lead = _gap_fill(chunk, fill_bytes)
             padding += fill
-            if len(chunk) - fill > 0:
-                ranges.append((text_va + cursor + lead, len(chunk) - fill))
+            if len(chunk) > fill:
+                ranges.append((cursor + lead, len(chunk) - fill))
         cursor = max(cursor, hi)
-    if cursor < len(text):
-        chunk = text[cursor:]
+    if cursor - text_va < len(text):
+        chunk = text[cursor - text_va :]
         fill, lead = _gap_fill(chunk, fill_bytes)
         padding += fill
-        if len(chunk) - fill > 0:
-            ranges.append((text_va + cursor + lead, len(chunk) - fill))
+        if len(chunk) > fill:
+            ranges.append((cursor + lead, len(chunk) - fill))
     return padding, ranges
 
 
@@ -1051,11 +1063,16 @@ def _text_gap_ranges(
     if not code:
         log.warning("%s has no code section for .text gap ranges", cfg.target_binary)
         return None
-    # The union of the spans, sorted and disjoint, so each section takes only the
-    # spans it overlaps by bisection: an NE target has one code section per segment.
-    merged = merge_claimed([(va, va + size) for va, size in spans if size > 0])
-    starts = [lo for lo, _hi in merged]
-    ends = [hi for _lo, hi in merged]
+    # For multiple code sections, merge once so each section takes only
+    # the intervals it overlaps. The single-section gap walk can consume
+    # overlapping intervals directly.
+    merged = (
+        merge_claimed([(va, va + size) for va, size in spans if size > 0])
+        if len(code) > 1
+        else None
+    )
+    start_of = itemgetter(0)
+    end_of = itemgetter(1)
     # Gap fill is the configured arch's preset table (``ProjectConfig.padding_bytes``
     # via ``arch_padding_bytes``); ``_PADDING_BYTES`` (x86) is the default when no
     # arch is named.
@@ -1074,12 +1091,14 @@ def _text_gap_ranges(
         if off is None or extent <= 0:
             continue
         sec_bytes = info.data[off : off + extent]
-        first = bisect.bisect_right(ends, va)
-        stop = bisect.bisect_left(starts, va + len(sec_bytes))
-        overlapping = [(lo, hi - lo) for lo, hi in merged[first:stop]]
-        sec_padding, sec_ranges = classify_unattributed_ranges(
-            sec_bytes, va, overlapping, fill_bytes
-        )
+        if merged is None:
+            sec_padding, sec_ranges = classify_unattributed_ranges(sec_bytes, va, spans, fill_bytes)
+        else:
+            first = bisect.bisect_right(merged, va, key=end_of)
+            stop = bisect.bisect_left(merged, va + len(sec_bytes), key=start_of)
+            sec_padding, sec_ranges = _unattributed_intervals(
+                sec_bytes, va, merged[first:stop], fill_bytes
+            )
         padding += sec_padding
         ranges += sec_ranges
     return padding, ranges
