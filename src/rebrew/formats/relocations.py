@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+lazy import bisect
 lazy import io
 lazy from typing import Any
 
@@ -60,24 +61,24 @@ def spans_in_range(
     inside the range, so cost is O(log n + overlapping spans) instead of
     O(number of spans) per query.
     """
-    import bisect
-
     # Any span starting less than the widest fixup before va may reach it,
     # even past a shorter span that does not.
     index = bisect.bisect_right(starts, va - MAX_RELOCATION_WIDTH)
     end = va + size
     offsets: list[int] = []
-    while index < len(spans) and spans[index][0] < end:
+    covered_until = va
+    span_count = len(spans)
+    while index < span_count:
         address, width = spans[index]
-        lo = max(va, address)
+        if address >= end:
+            break
+        # Starts are sorted, so only the suffix past the last emitted byte is new.
+        lo = max(covered_until, address)
         hi = min(end, address + width)
         if lo < hi:
             offsets.extend(range(lo - va, hi - va))
+            covered_until = hi
         index += 1
-    # Sorted starts give ascending results unless spans overlap and repeat
-    # bytes; only then dedup and sort.
-    if len(offsets) > 1 and len(set(offsets)) != len(offsets):
-        offsets = sorted(set(offsets))
     return offsets
 
 

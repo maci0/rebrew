@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Relocation range queries emit sorted unique byte offsets in one pass over the intersecting spans.
 - **Performance:** PE relocation parsing reuses type names for consecutive entries of the same kind.
 - **Performance:** PE import naming normalizes bare DLL filenames directly and retains recently used DLL names in a bounded cache.
 - **Performance:** PE symbol tables reuse per-DLL provenance strings and sort forwarders separately from addressed symbols.
