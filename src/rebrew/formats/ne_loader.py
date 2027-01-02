@@ -578,7 +578,8 @@ def parse_segments(data: bytes, ne_offset: int, header: NeHeader) -> list[NeSegm
     # Cap table walks: a corrupt segment_count of 0xFFFF must not hang or
     # raise a raw ``struct.error`` past EOF, raise NeParseError instead.
     table_start = h + header.segment_table_offset
-    max_by_bytes = max(0, (len(data) - table_start) // 8)
+    data_length = len(data)
+    max_by_bytes = max(0, (data_length - table_start) // 8)
     if header.segment_count > max_by_bytes:
         raise NeParseError(
             f"corrupt NE segment table: count {header.segment_count} exceeds "
@@ -611,7 +612,7 @@ def parse_segments(data: bytes, ne_offset: int, header: NeHeader) -> list[NeSegm
     # the dispatch-table scan) would read them once per entry.
     on_disk = sorted((s for s in segments if s.on_disk), key=lambda s: s.file_offset)
     for prev, nxt in itertools.pairwise(on_disk):
-        if nxt.file_offset < min(prev.file_offset + prev.length, len(data)):
+        if nxt.file_offset < prev.file_offset + prev.length and nxt.file_offset < data_length:
             first, second = sorted((prev.index, nxt.index))
             raise NeParseError(
                 f"corrupt NE segment table: segments {first} and {second} share file bytes"

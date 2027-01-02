@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** NE segment overlap checks compare segment bounds before checking the file limit.
 - **Performance:** NE segment parsing decodes the segment table with a single unpack iterator.
 - **Performance:** NE import tables unpack each module’s import words in one operation.
 - **Performance:** NE named imports validate and decode one byte slice per name.
