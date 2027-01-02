@@ -269,6 +269,11 @@ def parse_omf16(data: bytes) -> Omf16Module:
         rec_end = pos + 3 + ln
         if ln < 1 or rec_end > data_len:
             break
+        # Module headers, comments, end records and 32-bit LEDATA do
+        # not contribute to this 16-bit code model.
+        if t in {0x80, 0x82, 0x88, 0x8A, 0x8B, 0xA1}:
+            pos = rec_end
+            continue
         body = data[pos + 3 : rec_end]
         pos = rec_end
 

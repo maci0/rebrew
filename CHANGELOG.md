@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** The 16-bit OMF parser skips copying record bodies it does not consume.
 - **Performance:** OMF archive iteration reads record lengths directly from the mapped bytes.
 - **Performance:** OMF import scans skip non-comment record bodies and read record lengths without allocating slices.
 - **Performance:** Imports-only library inspection checks member prefixes before copying payloads.
