@@ -50,6 +50,9 @@ class TestNormalization:
         b = _insns(b"\x55\x8b\xec\x83\xec\x08\xc3")  # sub esp, 8
         assert [i.key for i in a] == [i.key for i in b]
 
+    def test_register_boundaries_preserve_names_that_include_registers(self) -> None:
+        assert normalize_operands("éax, éeax, eax_slot, eax, st(2)") == "éax, éeax, eax_slot, R, R"
+
 
 class TestFindCommonRuns:
     def test_one_common_run(self) -> None:

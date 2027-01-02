@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Register normalization uses a word boundary at the start of register names.
 - **Performance:** Instruction comparison passes operand text directly to the shared register normalizer.
 - **Performance:** Normalize standalone hexadecimal operands with one pattern match.
 - **Performance:** Duplicate-instruction clustering collects keys directly for each grouping string.

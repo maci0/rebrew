@@ -127,9 +127,9 @@ def is_function_opener(body: bytes) -> bool:
 
 # x86 register names collapsed to ``R`` when comparing operands: GPRs,
 # r8–r15, vector regs, MMX, x87 stack. ``st(i)`` ends on ``)``, which has no
-# ``\b`` before a comma, so the bounds are "not a word char".
+# ``\b`` before a comma, so only the leading boundary can use ``\b``.
 _REGISTER_RE = re.compile(
-    r"(?<!\w)(?:"
+    r"\b(?:"
     r"r(?:ax|bx|cx|dx|si|di|bp|sp)|"
     r"r(?:8|9|1[0-5])(?:d|w|b)?|"
     r"[xyz]mm\d+|"
