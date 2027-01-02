@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Library section tiling compares unrelocated code in place and reuses existing relocation masks.
 - **Performance:** Ordered library section tiling advances through archive entries by index and skips ranking single candidates.
 - **Performance:** Library matching uses the remaining fixed opening byte to narrow candidates when the other byte is relocated.
 - **Performance:** Library matching computes the exact fixed-byte threshold once per byte probe.

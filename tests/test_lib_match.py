@@ -749,6 +749,23 @@ class TestOrderedSectionTiling:
         assert tile_sections(window, len(window), 0x1000, entries[::-1], ordered=True) is None
 
 
+class TestUnorderedSectionTiling:
+    def test_compares_complete_sections_with_and_without_relocations(self) -> None:
+        from rebrew.library.gen_flirt_pat import CodeSection
+        from rebrew.library.match import tile_sections
+
+        plain = CodeSection(1, ".text", b"\x55\x8b", frozenset(), 1)
+        masked = CodeSection(2, ".text", b"\x01\x89\xc3", frozenset({0}), 1)
+        misleading = CodeSection(3, ".text", b"\x55\x8a", frozenset(), 1)
+        entries = [("masked.obj", masked), ("plain.obj", plain), ("wrong.obj", misleading)]
+        window = b"\x55\x8b\x7f\x89\xc3"
+        assert tile_sections(window, len(window), 0x1000, entries, ordered=False) == [
+            (0, "plain.obj", plain),
+            (2, "masked.obj", masked),
+        ]
+        assert tile_sections(window[:-1], len(window) - 1, 0x1000, entries, ordered=False) is None
+
+
 class TestIndexObjects:
     """Loose .obj indexing for libraries vendored as source (no .LIB)."""
 

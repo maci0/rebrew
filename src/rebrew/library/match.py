@@ -322,12 +322,12 @@ def index_library(path: Path) -> Index:
     return index
 
 
-def _masked_runs(masked: set[int], n: int) -> list[int]:
+def _masked_runs(masked: set[int] | frozenset[int], n: int) -> list[int]:
     """In-window mask offsets, ascending, for a comparison of width *n*."""
     return sorted(off for off in masked if 0 <= off < n)
 
 
-def _equal_under_mask(data: bytes, body: bytes, masked: set[int]) -> bool:
+def _equal_under_mask(data: bytes, body: bytes, masked: set[int] | frozenset[int]) -> bool:
     """True when *data* and *body* differ only at *masked* offsets.
 
     Compares the shorter of the two. The unmasked runs between masked
@@ -730,10 +730,14 @@ def tile_sections(
                 for owner, section in candidates
                 if start + len(section.code) <= len(window)
                 and -(-(base_va + pos) // section.alignment) * section.alignment == base_va + start
-                and _equal_under_mask(
-                    window[start : start + len(section.code)],
-                    section.code,
-                    set(section.relocations),
+                and (
+                    window.startswith(section.code, start)
+                    if not section.relocations
+                    else _equal_under_mask(
+                        window[start : start + len(section.code)],
+                        section.code,
+                        section.relocations,
+                    )
                 )
             ]
             if ordered and matches:
