@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** ELF string reads reuse the requested end offset for the byte search and slice.
 - **Performance:** ELF pointer resolution uses one lookup per relocation address and returns unpacked integers directly.
 - **Performance:** ELF symbol indexing skips duplicate dynamic symbols already indexed at the same address.
 - **Performance:** ELF translation-unit extraction reads symbol sizes and bindings only for eligible functions.

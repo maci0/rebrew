@@ -151,9 +151,10 @@ class ELFImage:
         for base, seg_len, data in self._segments:
             if base <= va < base + seg_len:
                 off = va - base
-                end = data.find(b"\x00", off, min(seg_len, off + max_len))
-                if end == -1:
-                    end = min(seg_len, off + max_len)
+                end = off + max_len
+                terminator = data.find(b"\x00", off, end)
+                if terminator != -1:
+                    end = terminator
                 return data[off:end].decode("utf-8", errors="replace")
         return None
 
