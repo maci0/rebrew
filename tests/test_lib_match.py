@@ -732,6 +732,23 @@ class TestMatchBytesRelocGuard:
         assert _enough_fixed_bytes(8, 16, fraction) is False  # ty: ignore[invalid-argument-type] -- corrupt fraction values are the refusal under test
 
 
+class TestOrderedSectionTiling:
+    def test_consumes_sections_in_order_across_alignment_padding(self) -> None:
+        from rebrew.library.gen_flirt_pat import CodeSection
+        from rebrew.library.match import tile_sections
+
+        first = CodeSection(1, ".text", b"\x55", frozenset(), 1)
+        second = CodeSection(2, ".text", b"\x8b", frozenset(), 4)
+        entries = [("first.obj", first), ("second.obj", second)]
+        window = b"\x55\xcc\x90\x00\x8b\x90"
+        assert tile_sections(window, len(window), 0x1000, entries, ordered=True) == [
+            (0, "first.obj", first),
+            (4, "second.obj", second),
+        ]
+        assert tile_sections(window, 4, 0x1000, entries, ordered=True) is None
+        assert tile_sections(window, len(window), 0x1000, entries[::-1], ordered=True) is None
+
+
 class TestIndexObjects:
     """Loose .obj indexing for libraries vendored as source (no .LIB)."""
 

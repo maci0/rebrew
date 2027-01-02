@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Ordered library section tiling advances through archive entries by index and skips ranking single candidates.
 - **Performance:** Library matching uses the remaining fixed opening byte to narrow candidates when the other byte is relocated.
 - **Performance:** Library matching computes the exact fixed-byte threshold once per byte probe.
 - **Performance:** Library matching finds the start of trailing alignment fill in bounded byte chunks.

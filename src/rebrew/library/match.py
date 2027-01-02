@@ -707,9 +707,7 @@ def tile_sections(
     one that ends inside the extent, then one not used yet, then the lowest
     ``(member, number)``.
     """
-    if ordered:
-        pending = list(entries)
-    else:
+    if not ordered:
         by_byte: dict[int | None, list[tuple[str, CodeSection]]] = {}
         for owner, section in entries:
             by_byte.setdefault(None if 0 in section.relocations else section.code[0], []).append(
@@ -723,7 +721,8 @@ def tile_sections(
         start = pos
         while start < size and start - pos < 16:
             if ordered:
-                candidates = pending[:1]
+                cursor = len(pieces)
+                candidates = entries[cursor : cursor + 1]
             else:
                 candidates = by_byte.get(window[start], []) + by_byte.get(None, [])
             matches = [
@@ -737,6 +736,10 @@ def tile_sections(
                     set(section.relocations),
                 )
             ]
+            if ordered and matches:
+                owner, section = matches[0]
+                found = (start, owner, section)
+                break
             if matches:
                 owner, section = min(
                     matches,
@@ -754,16 +757,14 @@ def tile_sections(
                 break
             start += 1
         if found is None:
-            if ordered and pending:
+            if ordered and len(pieces) < len(entries):
                 return None
             tail = window[pos:size]
             return pieces if len(tail) < 16 and set(tail) <= _SECTION_FILL else None
         pieces.append(found)
         used.add((found[1], found[2].number))
-        if ordered:
-            pending.pop(0)
         pos = found[0] + len(found[2].code)
-    if ordered and pending:
+    if ordered and len(pieces) < len(entries):
         return None
     return pieces
 
