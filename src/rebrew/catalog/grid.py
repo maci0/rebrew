@@ -553,7 +553,7 @@ def build_coverage_data(
     functions: dict[str, _GridFunction] = {}
     emitted_fn_vas: list[tuple[int, str, _GridFunction]] = []
     emitted_fn_vas_append = emitted_fn_vas.append
-    emitted_by_va: dict[int, list[SourceBinding]] = {}
+    _counters = dict.fromkeys((group[0] for group in _STATUS_PRIORITY), 0)
     # Filtering the sorted superset above keeps order: one sort serves the
     # next-start lookup and this emission walk.
     n_starts = len(function_starts)
@@ -756,7 +756,18 @@ def build_coverage_data(
         functions[va_hex] = fn_dict
         emitted_fn_vas_append((va, va_hex, fn_dict))
         emitted_fn_count += 1
-        emitted_by_va[va] = elist
+        counter = _STATUS_COUNTERS.get(e_status)
+        if counter is not None and (
+            (e.get("is_function", True) if type(e) is dict else e.is_function)
+            or (
+                len(elist) > 1
+                and any(
+                    entry.get("is_function", True) if type(entry) is dict else entry.is_function
+                    for entry in elist
+                )
+            )
+        ):
+            _counters[counter] += 1
         if e_status in matched_statuses:
             emitted_matched += 1
 
@@ -1153,10 +1164,6 @@ def build_coverage_data(
     original_dll_path = _web_rel(bin_path)
     source_root = _web_rel(src_dir)
 
-    # Status buckets tally the EMITTED functions only: entries dropped
-    # above (no section, no resolvable size) must not be counted, or the
-    # buckets exceed totalFunctions.
-    _counters = count_statuses(emitted_by_va)
     exact_count, reloc_count, proven_count, near_match_count, stub_count = (
         _counters["EXACT"],
         _counters["RELOC"],
