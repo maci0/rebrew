@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 lazy import bisect
 lazy import itertools
 lazy from collections.abc import Iterable, Iterator
+lazy from operator import attrgetter
 lazy from pathlib import Path, PureWindowsPath
 lazy from typing import Any
 
@@ -745,13 +746,15 @@ def pe_symbols(path: str | Path) -> PeSymbolTable:
     """
     directories = pe_directories(path)
     symbols: list[PeSymbol] = []
+    forwarders: list[PeSymbol] = []
 
     if directories.entrypoint is not None:
         symbols.append(PeSymbol(directories.entrypoint, "entrypoint", KIND_FUNC, ORIGIN_ENTRYPOINT))
     for export in directories.exports:
         sanitized = _sanitize_identifier(export.name)
         is_fwd = export.va is None
-        symbols.append(
+        bucket = forwarders if is_fwd else symbols
+        bucket.append(
             PeSymbol(
                 va=export.va,
                 name=sanitized,
@@ -770,15 +773,20 @@ def pe_symbols(path: str | Path) -> PeSymbolTable:
             "delay-loaded import from",
         ),
     ):
+        details: dict[str, str] = {}
         for record in records:
+            dll = record.dll
+            detail = details.get(dll)
+            if detail is None:
+                detail = details[dll] = f"{prefix} {dll}"
             symbols.append(
                 PeSymbol(
-                    va=record.va,
-                    name=namer(record.dll, record.name, record.ordinal),
-                    kind=KIND_U32,
-                    origin=origin,
+                    record.va,
+                    namer(dll, record.name, record.ordinal),
+                    KIND_U32,
+                    origin,
                     size=_SLOT_SIZE,
-                    detail=f"{prefix} {record.dll}",
+                    detail=detail,
                 )
             )
     for vas, prefix, origin in (
@@ -799,15 +807,10 @@ def pe_symbols(path: str | Path) -> PeSymbolTable:
             )
         )
 
-    symbols.sort(key=_symbol_sort_key)
+    symbols.sort(key=attrgetter("va", "name", "origin"))
+    forwarders.sort(key=attrgetter("name", "origin"))
+    symbols.extend(forwarders)
     return PeSymbolTable(tuple(symbols), directories.notes)
-
-
-def _symbol_sort_key(symbol: PeSymbol) -> tuple[int, int, str, str]:
-    """Sort key: addressed symbols first by address, then forwarded exports."""
-    if symbol.va is None:
-        return (1, 0, symbol.name, symbol.origin)
-    return (0, symbol.va, symbol.name, symbol.origin)
 
 
 # ---------------------------------------------------------------------------
