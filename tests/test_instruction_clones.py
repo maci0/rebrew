@@ -143,6 +143,15 @@ class TestFindCommonRuns:
         runs = find_common_runs(left, right)
         assert [(run.left_va, run.right_va, run.length) for run in runs] == [(0x1100, 0x2100, 4)]
 
+    def test_short_matches_between_qualifying_runs_are_ignored(self) -> None:
+        left = _keyed("abcd--XX--EFGHI", 0x1000)
+        right = _keyed("abcd++XX++EFGHI", 0x2000)
+        runs = find_common_runs(left, right)
+        assert [(run.left_va, run.right_va, run.length) for run in runs] == [
+            (0x1000, 0x2000, 4),
+            (0x100A, 0x200A, 5),
+        ]
+
     def test_oversized_pair_is_refused(self) -> None:
         big = [
             NormalizedInsn(va=0x1000 + i, size=1, text="nop", key=f"nop{i}")

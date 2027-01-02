@@ -767,6 +767,31 @@ if __debug__ and os.environ.get("REBREW_SELFCHECK") == "1":
 # ---------------------------------------------------------------------------
 
 
+def _matching_blocks(
+    left_keys: list[str], right_keys: list[str], min_run: int
+) -> list[tuple[int, int, int]]:
+    """Find ordered qualifying blocks using SequenceMatcher's tie-breaking."""
+    matcher = difflib.SequenceMatcher(None, left_keys, right_keys, autojunk=False)
+    if min_run <= 1:
+        return list(matcher.get_matching_blocks())
+    blocks: list[tuple[int, int, int]] = []
+    pending = [(0, len(left_keys), 0, len(right_keys))]
+    while pending:
+        left_start, left_end, right_start, right_end = pending.pop()
+        if left_end - left_start < min_run or right_end - right_start < min_run:
+            continue
+        a, b, size = matcher.find_longest_match(left_start, left_end, right_start, right_end)
+        if size < min_run:
+            continue
+        blocks.append((a, b, size))
+        pending.append((left_start, a, right_start, b))
+        pending.append((a + size, left_end, b + size, right_end))
+    # With junk filtering disabled, each chosen block is already maximal:
+    # an adjacent block would have extended it in its original search range.
+    blocks.sort()
+    return blocks
+
+
 def find_common_runs(
     left: list[NormalizedInsn], right: list[NormalizedInsn], min_run: int = MIN_RUN_INSTRUCTIONS
 ) -> list[MatchRun]:
@@ -815,9 +840,7 @@ def find_common_runs(
             left_windows = set(zip(*(left_keys[i:] for i in offsets), strict=False))
             if left_windows.isdisjoint(zip(*(right_keys[i:] for i in offsets), strict=False)):
                 return []
-        blocks = difflib.SequenceMatcher(
-            None, left_keys, right_keys, autojunk=False
-        ).get_matching_blocks()
+        blocks = _matching_blocks(left_keys, right_keys, min_run)
     runs: list[MatchRun] = []
     for a, b, size in blocks:
         if size < min_run:

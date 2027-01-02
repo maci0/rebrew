@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Instruction alignment skips subranges that cannot contain a qualifying run.
 - **Performance:** Long instruction comparisons skip alignment when no shared window can meet the requested minimum run. The screening window uses up to eight instructions.
 - **Performance:** Section lookups check the row's name directly and scan by identity only for aliased or unnamed rows.
 - **Performance:** File-backed byte reads reuse the loaded image and calculated end offset for bounds checking and slicing.
