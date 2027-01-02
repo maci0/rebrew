@@ -84,6 +84,8 @@ def _decode_ansi(raw: bytes) -> str:
     cp1252-undefined bytes keep their latin1 code point so every byte value
     round-trips.
     """
+    if raw.isascii():
+        return raw.decode("ascii")
     try:
         return raw.decode("cp1252")
     except UnicodeDecodeError:
@@ -91,6 +93,8 @@ def _decode_ansi(raw: bytes) -> str:
 
 
 def _encode_ansi(text: str) -> bytes:
+    if text.isascii():
+        return text.encode("ascii")
     try:
         return text.encode("cp1252")
     except UnicodeEncodeError:

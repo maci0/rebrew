@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Delphi form readers and writers use the ASCII codec for ASCII-only AnsiStrings.
 - **Performance:** Rizin function listings parse address tokens directly with the strict integer parser.
 - **Performance:** Inventory address sets reuse keys from the matching cached address index.
 - **Performance:** Sorted inventory lookups reuse the matching cached rows without rechecking the inventory fingerprint.
