@@ -1171,3 +1171,28 @@ def test_batch_match_fails_closed_for_unchecked_functions(
     assert report["count"] == 0
     assert report["unchecked"][0]["va"] == f"0x{va:08x}"
     assert report["unchecked"][0]["reason"]
+
+
+class TestCoffAliasResolution:
+    def test_deferred_aliases_see_the_same_bodies_as_archive_order_passes(self) -> None:
+        from rebrew.library.match import Index, _resolve_aliases
+
+        index: Index = {"root": [("root.obj", b"a", set())], "extra": [("extra.obj", b"b", set())]}
+        _resolve_aliases(
+            index,
+            [
+                ("early", "joined", "early.obj"),
+                ("joined", "root", "join.obj"),
+                ("later", "joined", "later.obj"),
+                ("joined", "extra", "extend.obj"),
+                ("cycle_a", "cycle_b", "a.obj"),
+                ("cycle_b", "cycle_a", "b.obj"),
+                ("missing_alias", "missing", "missing.obj"),
+            ],
+        )
+        assert list(index) == ["root", "extra", "joined", "later", "early"]
+        assert index["later"] == [("later.obj -> join.obj -> root.obj", b"a", set())]
+        assert index["early"] == [
+            ("early.obj -> join.obj -> root.obj", b"a", set()),
+            ("early.obj -> extend.obj -> extra.obj", b"b", set()),
+        ]

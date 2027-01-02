@@ -234,6 +234,37 @@ _OMF_SLOT_WIDTHS: dict[str, int] = {
 }
 
 
+def _resolve_aliases(index: Index, aliases: list[tuple[str, str, str]]) -> None:
+    """Resolve reachable aliases in the original pass and archive order."""
+    from heapq import heappop, heappush
+
+    waiting: dict[str, list[int]] = {}
+    ready: list[tuple[int, int]] = []
+
+    def bind(alias: str, target: str, owner: str) -> None:
+        index.setdefault(alias, []).extend(
+            (f"{owner} -> {body_owner}", code, relocs)
+            for body_owner, code, relocs in list(index[target])
+        )
+
+    for position, (alias, target, owner) in enumerate(aliases):
+        if target not in index:
+            waiting.setdefault(target, []).append(position)
+            continue
+        bind(alias, target, owner)
+        for dependent in waiting.pop(alias, ()):
+            heappush(ready, (1, dependent))
+
+    while ready:
+        pass_number, position = heappop(ready)
+        alias, target, owner = aliases[position]
+        bind(alias, target, owner)
+        # Earlier members already missed this target on the current pass.
+        # Later members can resolve immediately.
+        for dependent in waiting.pop(alias, ()):
+            heappush(ready, (pass_number + (dependent < position), dependent))
+
+
 def index_library(path: Path) -> Index:
     """Index every code symbol in *path* by name -> [(object, body, relocs)]."""
     index: Index = {}
@@ -272,21 +303,8 @@ def index_library(path: Path) -> Index:
             aliases.extend(
                 (alias, target, owner) for alias, target in parse_coff_aliases(obj, loaded=loaded)
             )
-        # Resolve after reading all bodies; aliases can precede their targets or
-        # form chains. Missing targets and cycles without a body cannot match.
-        while aliases:
-            pending = []
-            for alias, target, owner in aliases:
-                if target not in index:
-                    pending.append((alias, target, owner))
-                    continue
-                index.setdefault(alias, []).extend(
-                    (f"{owner} -> {body_owner}", code, relocs)
-                    for body_owner, code, relocs in list(index[target])
-                )
-            if len(pending) == len(aliases):
-                break
-            aliases = pending
+        if aliases:
+            _resolve_aliases(index, aliases)
     except Exception as exc:  # bad archive / unparsable member
         _close = getattr(members, "close", None) if members is not None else None
         if _close is not None:

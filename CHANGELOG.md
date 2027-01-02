@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Library matching retries COFF aliases only when their targets become available, preserving archive order within each pass.
 - **Performance:** COFF function extraction indexes function ends and skips label searches when all symbol offsets are starts.
 - **Performance:** Repeated OMF symbol lookups reuse bounded relocation results while returning independent relocation maps.
 - **Performance:** The 16-bit OMF parser skips copying record bodies it does not consume.
