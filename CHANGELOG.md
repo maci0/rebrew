@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Todo aggregates cached extern declarations in batches when counting callers.
 - **Performance:** Status only parses verify-cache addresses for library counts when the target has library functions.
 - **Performance:** Status and todo use binary search for copied data ranges even when the ranges overlap.
 - **Performance:** Status walks code gaps from ordered function extents without merging or clipping the same ranges twice.

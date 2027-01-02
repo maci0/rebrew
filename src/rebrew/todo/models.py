@@ -893,16 +893,17 @@ def caller_counts(
     source that does not contain ``extern`` is stored empty and is not parsed.
     """
     import os
+    from collections import Counter
 
     from rebrew.source.discovery import iter_source_strs
     from rebrew.utils import read_source_text
 
     find_extern_function_names: Any = None
-    counts: dict[str, int] = {}
+    counts: Counter[str] = Counter()
     try:
         file_strs = iter_source_strs(cfg.reversed_dir, cfg, scanned=scanned)
     except OSError:
-        return counts
+        return {}
     cache = begin_extern_cache(extern_cache_dir(cfg))
     with cache["lock"]:
         files_snapshot = dict(cache["files"])
@@ -913,7 +914,6 @@ def caller_counts(
     snapshot_get = files_snapshot.get
     is_posix = os.sep == "/"
     os_stat = os.stat
-    counts_get = counts.get
 
     def _rel(path_str: str) -> str:
         return (
@@ -968,10 +968,9 @@ def caller_counts(
             continue
         if matched_files and entry is None and _rel(path_str) in matched_files:
             continue
-        for callee in names:
-            counts[callee] = counts_get(callee, 0) + 1
+        counts.update(names)
     flush_extern_cache(cache)
-    return counts
+    return dict(counts)
 
 
 def caller_count(name: str, caller_counts_map: dict[str, int] | None) -> int:
