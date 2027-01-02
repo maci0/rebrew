@@ -1461,7 +1461,12 @@ def _declspec_spans(source: str) -> Iterator[tuple[int, int]]:
     keyword = "__declspec"
     end = 0
     length = len(source)
+    cached_attribute = ""
     while (start := source.find(keyword, end)) >= 0:
+        if cached_attribute and source.startswith(cached_attribute, start):
+            end = start + len(cached_attribute)
+            yield start, end
+            continue
         end = start + len(keyword)
         while end < length and source[end].isspace():
             end += 1
@@ -1479,6 +1484,8 @@ def _declspec_spans(source: str) -> Iterator[tuple[int, int]]:
                     end += 1
                 elif char == quote:
                     quote = ""
+            elif char not in "()/'\"":
+                continue
             elif char in ('"', "'"):
                 quote = char
             elif char == "/" and source.startswith("*", end):
@@ -1495,6 +1502,8 @@ def _declspec_spans(source: str) -> Iterator[tuple[int, int]]:
             elif char == ")":
                 depth -= 1
                 if depth == 0:
+                    if end - start <= 256:
+                        cached_attribute = source[start:end]
                     yield start, end
                     break
         else:
