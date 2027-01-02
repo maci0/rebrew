@@ -38,6 +38,37 @@ class TestCoverageReporting:
         assert (res["compared"], res["total"], res["not_comparable"]) == (2, 2, 0)
         assert res["coverage"] == 1.0
 
+    @pytest.mark.parametrize(
+        ("built", "status"),
+        [(b"abcd-extra", "VERIFIED"), (b"abcX", "DRIFT"), (b"abc", "DRIFT"), (None, "DRIFT")],
+    )
+    def test_input_hash_keeps_both_span_digests(
+        self, tmp_path: Path, built: bytes | None, status: str
+    ) -> None:
+        from hashlib import sha256
+
+        from rebrew.data.verify import verify_data_bytes
+
+        meta = tmp_path / "rebrew-data.toml"
+        _write(meta, 'format = 2\n["SERVER.0x1000"]\nname = "g_a"\nsize = 4\nsection = ".data"\n')
+        result = verify_data_bytes(
+            metadata_path=meta,
+            expected={0x1000: b"abcd"},
+            actual={0x1000: built} if built is not None else {},
+            sizes={0x1000: 4},
+        )
+        row = result["results"][0]
+        built_digest = b"missing" if built is None else sha256(built[:4]).digest()
+        digest = sha256(
+            row["definition_hash"].encode()
+            + b"reference"
+            + sha256(b"abcd").digest()
+            + b"built"
+            + built_digest
+        )
+        assert row["status"] == status
+        assert row["input_hash"] == digest.hexdigest()
+
     def test_symbol_with_no_file_bytes_is_counted_not_hidden(self, tmp_path: Path) -> None:
         """The guild-rebrew case: 2 named, 1 comparable, so coverage is 50%."""
         from rebrew.data.verify import verify_data_bytes

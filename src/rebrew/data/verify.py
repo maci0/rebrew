@@ -110,12 +110,25 @@ def verify_data_bytes(
         row["definition_hash"] = definition_hash
         exp = expected_get(va)
         got = actual_get(va)
+        exp_mv = memoryview(exp)[:size] if exp is not None else None
+        got_mv = memoryview(got)[:size] if got is not None else None
+        equal_bytes = (
+            type(exp) is bytes
+            and type(got) is bytes
+            and exp_mv is not None
+            and got_mv is not None
+            and len(exp_mv) == len(got_mv)
+            and got.startswith(exp_mv)
+        )
+        reference_digest = b"missing" if exp_mv is None else sha256(exp_mv).digest()
         digest = sha256(definition_hash.encode())
         digest.update(b"reference")
-        # memoryview slice: hashing data[:size] copied the span first.
-        digest.update(b"missing" if exp is None else sha256(memoryview(exp)[:size]).digest())
+        digest.update(reference_digest)
         digest.update(b"built")
-        digest.update(b"missing" if got is None else sha256(memoryview(got)[:size]).digest())
+        if equal_bytes:
+            digest.update(reference_digest)
+        else:
+            digest.update(b"missing" if got_mv is None else sha256(got_mv).digest())
         row["input_hash"] = digest.hexdigest()
         results.append(row)
         row_meta.append((name, va, fields))
@@ -128,9 +141,8 @@ def verify_data_bytes(
             row["status"] = "DRIFT"
             missing.append(((module, va), name))
             continue
-        exp_mv = memoryview(exp)[:size]
-        got_mv = memoryview(got)[:size]
-        if exp_mv == got_mv:
+        assert exp_mv is not None and got_mv is not None
+        if equal_bytes or exp_mv == got_mv:
             row["status"] = "VERIFIED"
             matched += 1
             continue
