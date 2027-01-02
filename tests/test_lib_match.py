@@ -583,6 +583,15 @@ class TestMatchBytesRelocGuard:
         match = match_leading_body if leading else match_bytes
         assert match(index, data) == [("plain", "a"), ("masked", "c")]
 
+    @pytest.mark.parametrize("length", [0, 1, 63, 64, 65, 128, 129])
+    def test_padding_scan_stops_at_code_across_chunk_boundaries(self, length: int) -> None:
+        from rebrew.library.match import _pad_start
+
+        prefix = b"\x90\xcc\x00"
+        padding = (b"\x90\xcc" * length)[:length]
+        assert _pad_start(prefix + padding) == len(prefix)
+        assert _pad_start(padding) == 0
+
     def test_complete_body_padding_limit_and_relocations(self) -> None:
         from rebrew.library.match import match_complete_body
 

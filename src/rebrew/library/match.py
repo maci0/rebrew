@@ -366,10 +366,15 @@ def _build_unmasked_intervals(
 
 def _pad_start(body: bytes) -> int:
     """Earliest offset after which *body* consists solely of 0x90/0xCC padding."""
-    i = len(body)
-    while i > 0 and body[i - 1] in (0x90, 0xCC):
-        i -= 1
-    return i
+    end = len(body)
+    while end and body[end - 1] in (0x90, 0xCC):
+        # Scan the tail in C without making a copy of the whole function.
+        start = max(0, end - 64)
+        content = body[start:end].rstrip(b"\x90\xcc")
+        if content:
+            return start + len(content)
+        end = start
+    return end
 
 
 def _equal_under_tail_intervals(
