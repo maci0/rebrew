@@ -138,6 +138,31 @@ class TestGetGlobals:
         assert globals_dict[0x10001000]["module"] == "SERVER"
         assert globals_dict[0x10001000]["size"] == 4
 
+    def test_stored_extent_skips_the_type_estimator(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.data.scan import GlobalEntry
+
+        entry = GlobalEntry(
+            name="g_sized", va=0x1000, type_str="char[17]", module="GAME", annotated=True
+        )
+        unbound = GlobalEntry(name="g_unbound", va=0x2000, type_str="int")
+        monkeypatch.setattr(
+            "rebrew.data.scan.scan_globals",
+            lambda *_args: SimpleNamespace(globals={entry.name: entry, unbound.name: unbound}),
+        )
+        monkeypatch.setattr(
+            "rebrew.metadata.data.load_data_metadata",
+            lambda *_args, **_kwargs: {("GAME", 0x1000): {"size": 40}},
+        )
+        monkeypatch.setattr(
+            "rebrew.data.layout.estimate_type_size",
+            lambda *_args: pytest.fail("stored extent should supply the size"),
+        )
+        rows = get_globals(tmp_path)
+        assert list(rows) == [0x1000]
+        assert rows[0x1000]["size"] == 40
+
     def test_char_array_global(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         globals_dict = self._scan(
             tmp_path,

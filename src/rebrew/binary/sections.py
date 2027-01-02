@@ -155,7 +155,7 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
     globals_dict: dict[int, dict[str, Any]] = {}
     seen_str_lists: dict[int, dict[str, set[Any]]] = {}
     entries = sorted(
-        scan.globals.values(),
+        (entry for entry in scan.globals.values() if entry.annotated),
         key=lambda entry: (
             entry.storage_kind == "span",
             entry.storage_kind == "alias",
@@ -164,8 +164,6 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
         ),
     )
     for entry in entries:
-        if not entry.annotated:
-            continue
         row: dict[str, Any] | None = globals_dict.get(entry.va)
         if row is None:
             meta: dict[str, Any] = {}
@@ -188,8 +186,10 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
                 "decl": entry.declaration,
                 "files": [],
                 "module": entry.module,
-                "size": meta.get(
-                    "size", estimate_type_size(entry.type_str) if entry.type_str else 4
+                "size": (
+                    meta["size"]
+                    if "size" in meta
+                    else (estimate_type_size(entry.type_str) if entry.type_str else 4)
                 ),
                 "status": meta.get("status", ""),
                 "defined_in": [],
