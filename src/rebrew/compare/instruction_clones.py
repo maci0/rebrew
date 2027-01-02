@@ -918,7 +918,7 @@ def cluster_units(units: list[FunctionUnit], min_size: int = 2) -> list[Duplicat
             continue
         by_payload: dict[str, list[FunctionUnit]] = {}
         for unit in bucket:
-            payload = "\n".join(insn.key for insn in unit.instructions)
+            payload = "\n".join([insn.key for insn in unit.instructions])
             members = by_payload.get(payload)
             if members is None:
                 by_payload[payload] = [unit]
