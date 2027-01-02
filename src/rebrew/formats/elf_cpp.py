@@ -26,6 +26,7 @@ import re
 import struct
 from collections import defaultdict
 from dataclasses import dataclass, field
+lazy from functools import lru_cache, partial
 lazy from pathlib import Path
 
 lazy from elftools.dwarf.die import DIE
@@ -615,6 +616,11 @@ def extract_qt4_metaobjects(
         e_count = img.read_u32(data_va + 32) or 0
         e_off = img.read_u32(data_va + 36) or 0
 
+        # Methods share parameter, return type, and tag offsets in this table.
+        read_string = partial(_qt4_str, img, stringdata_va)
+        if m_count + p_count > 4:
+            read_string = lru_cache(maxsize=256)(read_string)
+
         info = QtMetaObjectInfo(
             symbol=sym,
             va=va,
@@ -645,9 +651,9 @@ def extract_qt4_metaobjects(
                     QtMethodMeta(
                         kind=kind,
                         signature=_qt4_str(img, stringdata_va, sig_i),
-                        parameters=_qt4_str(img, stringdata_va, prm_i),
-                        return_type=_qt4_str(img, stringdata_va, ret_i),
-                        tag=_qt4_str(img, stringdata_va, tag_i),
+                        parameters=read_string(prm_i),
+                        return_type=read_string(ret_i),
+                        tag=read_string(tag_i),
                         flags=flg,
                     )
                 )
@@ -661,7 +667,7 @@ def extract_qt4_metaobjects(
                 info.properties.append(
                     QtPropertyMeta(
                         name=_qt4_str(img, stringdata_va, nm_i),
-                        type_name=_qt4_str(img, stringdata_va, tp_i),
+                        type_name=read_string(tp_i),
                         flags=flg,
                     )
                 )

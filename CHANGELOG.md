@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Qt 4 metadata extraction caches repeated method and property strings in larger tables.
 - **Performance:** ELF string reads reuse the requested end offset for the byte search and slice.
 - **Performance:** ELF pointer resolution uses one lookup per relocation address and returns unpacked integers directly.
 - **Performance:** ELF symbol indexing skips duplicate dynamic symbols already indexed at the same address.
