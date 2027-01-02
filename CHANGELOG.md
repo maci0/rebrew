@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** ELF symbol indexing skips duplicate dynamic symbols already indexed at the same address.
 - **Performance:** ELF translation-unit extraction reads symbol sizes and bindings only for eligible functions.
 - **Performance:** ELF translation-unit grouping creates each group once, when its first function is added.
 - **Performance:** NE entry-table parsing skips entire constant bundles while preserving ordinal numbering.

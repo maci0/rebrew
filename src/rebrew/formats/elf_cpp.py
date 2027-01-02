@@ -99,15 +99,20 @@ class ELFImage:
                 if name.startswith("_Z") and name not in self._demangled:
                     self._demangled[name] = sym.demangled_name or name
                 va = int(sym.value)
-                sz = int(sym.size)
-                st_type = sym.type.name
-                if self.is_arm and sym.type == lief.ELF.Symbol.TYPE.FUNC and va != 0:
+                if va == 0:
+                    continue
+                if self.is_arm and sym.type == lief.ELF.Symbol.TYPE.FUNC:
                     va &= ~1
-                if va != 0:
-                    if name not in self.syms_by_va[va]:
-                        self.syms_by_va[va].append(name)
-                    if not is_dyn or name not in self.syms_by_name:
-                        self.syms_by_name[name] = (va, sz, st_type)
+                    if va == 0:
+                        continue
+                existing = self.syms_by_name.get(name) if is_dyn else None
+                if existing is not None and existing[0] == va:
+                    continue
+                names = self.syms_by_va[va]
+                if name not in names:
+                    names.append(name)
+                if existing is None:
+                    self.syms_by_name[name] = (va, int(sym.size), sym.type.name)
 
     def demangle(self, name: str) -> str:
         """Return LIEF's demangling of symbol *name*, or *name* when it is not a mangled symbol."""
