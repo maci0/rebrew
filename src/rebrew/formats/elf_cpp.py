@@ -275,7 +275,9 @@ def extract_tus(
             return
         seen_va.add((tu_name, va))
         st = rebrew_statuses.get(va, "UNMATCHED")
-        tu = tus_map.setdefault(tu_name, TranslationUnit(file=tu_name))
+        tu = tus_map.get(tu_name)
+        if tu is None:
+            tu = tus_map[tu_name] = TranslationUnit(file=tu_name)
         tu.functions.append(TUFunction(va=va, size=sz, symbol=sym_name, bind=bind, status=st))
 
     for tu_name, va, sz, sym_name, bind in local_funcs:
