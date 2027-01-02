@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Mapped-address checks read the shared section index without a preliminary address lookup.
 - **Performance:** Binary section lookups reuse the bisect import across queries.
 - **Fix:** Section lookups rebuild a stale index after an in-place row replacement and accept aliased section keys.
 - **Performance:** ELF relocation deduplication preserves ordered runs for sorting, and PE spans sort in place.

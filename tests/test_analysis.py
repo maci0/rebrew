@@ -854,6 +854,21 @@ class TestInsnAndBytes:
         assert is_inside(info, PROBE_TEXT_VA + 0x10)
         assert not is_inside(info, PROBE_IMAGE_BASE + 0x9000)
 
+    def test_is_inside_refreshes_aliased_section_rows(self) -> None:
+        info = BinaryInfo(
+            path=Path("game"),
+            format="pe",
+            sections={"alias": SectionInfo(".data", 0x2000, 0x100, 0, 0x200)},
+        )
+        assert is_inside(info, 0x2050)
+        assert not is_inside(info, 0x2100)
+
+        info.sections["alias"] = SectionInfo(".data", 0x2040, 0x100, 0, 0x200)
+
+        assert is_inside(info, 0x2050)
+        assert not is_inside(info, 0x2010)
+        assert not is_inside(info, 0x2140)
+
 
 class TestCapstoneHandle:
     def test_cached_per_arch_mode_and_detail(self) -> None:

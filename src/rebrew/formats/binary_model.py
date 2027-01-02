@@ -296,14 +296,20 @@ def _section_index_for(
 
 def published_section_index(
     info: BinaryInfo,
+    *,
+    refresh: bool = False,
+    stale_rows: tuple[SectionInfo, ...] | None = None,
 ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]] | None:
     """The index ``_section_index`` currently publishes, read under its lock.
 
     A published index no longer matches the info's sections when the map
     was replaced (or its entries swapped in place); callers snapshotting
     the index for a walk must re-check that rather than trust a stale
-    snapshot. ``None`` before ``section_at_va`` first builds it.
+    snapshot. Pass ``refresh=True`` to obtain the current index and
+    ``stale_rows`` to exclude a snapshot whose rows failed the identity check.
     """
+    if refresh or stale_rows is not None:
+        return _section_index_for(info, info.sections, stale_rows=stale_rows)
     with _section_index_lock:
         published = getattr(info, "_section_index", None)
     return published[0] if published is not None else None

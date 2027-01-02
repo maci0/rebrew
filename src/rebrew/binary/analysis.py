@@ -51,12 +51,12 @@ lazy from rebrew.formats.binary_loader import (
 )
 lazy from rebrew.formats.binary_model import (
     BinaryInfo,
-    SectionInfo,
     mapped_sections,
     published_section_index,
     section_at_va,
     section_by_name,
 )
+lazy from rebrew.formats.binary_model import SectionInfo as SectionInfo
 lazy from rebrew.utils import numpy_module
 
 
@@ -796,43 +796,27 @@ def is_inside(info: BinaryInfo, va: int) -> bool:
     # Virtual size only (no raw fallback): a size-0 section maps nothing here,
     # unlike section_at_va's extent rule; binary-search the sorted starts,
     # walking back over overlaps like the section index does.
-    starts, prefix_max_ends, rows = _section_index_rows(info)
+    index = published_section_index(info, refresh=True)
+    assert index is not None
+    starts, prefix_max_ends, rows = index
     at = bisect_right(starts, va) - 1
     while at >= 0:
         if va >= prefix_max_ends[at]:
             break
         section = rows[at]
-        if section is None or info.sections.get(section.name) is not section:
-            starts, prefix_max_ends, rows = _section_index_rows(info)
+        sections = info.sections
+        if sections.get(section.name) is not section and not any(
+            row is section for row in sections.values()
+        ):
+            index = published_section_index(info, stale_rows=rows)
+            assert index is not None
+            starts, prefix_max_ends, rows = index
             at = bisect_right(starts, va) - 1
             continue
         if va < section.va + section.size:
             return bool(section.va) or section in mapped_sections(info)
         at -= 1
     return False
-
-
-def _section_index_rows(
-    info: BinaryInfo,
-) -> tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]]:
-    """Sorted ``(starts, ends, sections)`` for *info*, via ``section_at_va``'s index.
-
-    Builds the same sorted index ``section_at_va`` caches, so ``is_inside``
-    shares it instead of scanning every section per call.
-    """
-    section_at_va(info, info.text_va or 0)
-    # Read under _section_index_lock like _section_index_for itself: an
-    # unlocked load can observe the tuple reference before its body is
-    # visible under free-threading (the barrier rule BinaryInfo.data states).
-    published = published_section_index(info)
-    if published is not None:
-        return published
-    ordered = tuple(sorted(info.sections.values(), key=lambda s: s.va))
-    return (
-        tuple(s.va for s in ordered),
-        tuple(s.va + (s.size or s.raw_size) for s in ordered),
-        ordered,
-    )
 
 
 # ---------------------------------------------------------------------------
