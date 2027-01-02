@@ -185,15 +185,17 @@ def omf_imports(data: bytes) -> list[tuple[str, str, str | None, int | None]]:
     """Read (internal name, DLL, export name, ordinal) from OMF IMPDEF records."""
     imports = []
     pos = 0
-    while pos + 3 <= len(data):
-        size = int.from_bytes(data[pos + 1 : pos + 3], "little")
-        end = pos + 3 + size
-        if not size or end > len(data):
+    data_len = len(data)
+    while pos + 3 <= data_len:
+        start = pos
+        size = data[start + 1] | (data[start + 2] << 8)
+        pos = start + 3 + size
+        if not size or pos > data_len:
             break
-        kind = data[pos]
-        body = data[pos + 3 : end - 1]
-        pos = end
-        if kind != 0x88 or len(body) < 7 or body[1:3] != b"\xa0\x01":
+        if data[start] != 0x88 or size < 8:
+            continue
+        body = data[start + 3 : pos - 1]
+        if body[1:3] != b"\xa0\x01":
             continue
         symbol_end = 5 + body[4]
         if symbol_end >= len(body):
