@@ -1905,11 +1905,6 @@ def _utf16_run(min_len: int) -> re.Pattern[bytes]:
     return _UTF16_RUN if min_len == 4 else re.compile(rb"(?:[\x20-\x7e]\x00){%d,}" % min_len)
 
 
-#: Borland/Delphi ShortString stores its length in one byte, allowing
-#: bodies of up to 255 bytes.
-_PASCAL_MAX_LEN = 255
-
-
 #: Threshold above which NumPy vectorized string scanning beats Python regex.
 _NUMPY_STRING_SCAN_MIN_BYTES = 16 * 1024
 
@@ -2091,6 +2086,7 @@ def _scan_pascal(raw: bytes, va: int, section: str, min_len: int) -> list[String
     """Scan for Pascal (length-prefixed) strings: ``len`` then *len* printable
     ASCII bytes.  Borland Delphi's RTL stores strings this way."""
     out: list[StringEntry] = []
+    min_printable_length = max(min_len, 0x20)
     # A body is printable iff it lies inside one maximal printable run, so
     # only positions whose body overlaps such a run can match.  Scanning
     # candidates run-by-run (regex finds the runs in C) avoids a per-byte
@@ -2101,15 +2097,16 @@ def _scan_pascal(raw: bytes, va: int, section: str, min_len: int) -> list[String
         if e - s < min_len:
             continue
         i = max(s - 1, 0)
-        last = e - min_len
+        # Except at the predecessor, the length byte is printable itself.
+        last = max(s - 1, e - min_printable_length - 1)
         while i <= last:
             ln = raw[i]
-            if min_len <= ln <= _PASCAL_MAX_LEN and i + 1 + ln <= e:
+            if min_len <= ln and i + 1 + ln <= e:
                 out.append(
                     StringEntry(
                         va=va + i,
                         size=1 + ln,
-                        text=raw[i + 1 : i + 1 + ln].decode("ascii", "replace"),
+                        text=raw[i + 1 : i + 1 + ln].decode("ascii"),
                         kind="pascal",
                         section=section,
                     )
@@ -2117,7 +2114,6 @@ def _scan_pascal(raw: bytes, va: int, section: str, min_len: int) -> list[String
                 i += 1 + ln
                 continue
             i += 1
-    out.sort(key=attrgetter("va"))
     return out
 
 

@@ -958,6 +958,20 @@ class TestExtractBytesRawSizeClamp:
 
 
 class TestScanPascalLongString:
+    def test_printability_boundary_keeps_both_length_prefixes(self) -> None:
+        from rebrew.binary.analysis import _scan_pascal
+
+        prefix = b"Unmarked\x00"
+        short = b"\x1f" + b"A" * 31
+        long = b"\x20" + b"B" * 32
+        raw = prefix + short + b"\x00" + long
+        entries = _scan_pascal(raw, 0x1000, "SEG1", 4)
+        assert [(entry.va, entry.text) for entry in entries] == [
+            (0x1000 + len(prefix), "A" * 31),
+            (0x1000 + len(prefix) + len(short) + 1, "B" * 32),
+        ]
+        assert _scan_pascal(raw, 0x1000, "SEG1", 32) == entries[1:]
+
     def test_255_byte_string_found(self) -> None:
         """The scanner capped the length prefix at 63, silently dropping every
         64..255-byte ShortString (Borland's length byte is 1..255)."""

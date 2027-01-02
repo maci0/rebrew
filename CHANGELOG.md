@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Pascal string scanning skips suffixes too short to contain another prefixed string.
 - **Performance:** Cross-target ranking reuses results for blank signatures and skips cosine matrices for blank destination blocks.
 - **Performance:** Cross-target matching checks count boundaries directly when scoring integer ratios.
 - **Performance:** Dependency graph summaries reuse callee counts and limit sorting to the displayed rankings.
