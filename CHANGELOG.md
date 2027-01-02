@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** NE entry-table parsing skips entire constant bundles while preserving ordinal numbering.
 - **Performance:** NE resident export parsing reuses the table limit and the validated end offset of each name.
 - **Performance:** NE segment overlap checks compare segment bounds before checking the file limit.
 - **Performance:** NE segment parsing decodes the segment table with a single unpack iterator.
