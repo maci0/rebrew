@@ -44,6 +44,7 @@ lazy from rebrew.c_syntax.parser import (
     parse_c_source,
 )
 lazy from rebrew.c_syntax.types import array_declarator_brackets, unwrap_declarator
+lazy from rebrew.config import arch_pointer_size
 lazy from rebrew.fact_cache import FactCache
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
@@ -1682,8 +1683,6 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
     type_str = fields.get("type")
     if not type_str or not isinstance(type_str, str):
         return 0
-    from rebrew.config import arch_pointer_size
-
     return _infer_type_size(type_str, arch_pointer_size(arch))
 
 
