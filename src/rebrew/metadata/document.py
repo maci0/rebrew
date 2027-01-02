@@ -1283,14 +1283,16 @@ def resolve_metadata_key(
     """
     if module:
         module = nfc_module(module)
-    canonical = qualified_key(module, va)
+    # Ordinary addresses need a new spelling only on a miss. Preserve format
+    # validation before lookup for other values that may compare equal to ints.
+    canonical = qualified_key(module, va) if not module or type(va) is not int else None
     want = (module, va)
     if index is None:
         index = build_metadata_key_index(doc)
     existing = index.get(want)
     if existing is not None and existing in doc:
         return existing
-    return canonical
+    return qualified_key(module, va) if canonical is None else canonical
 
 
 def delete_metadata_entries(
