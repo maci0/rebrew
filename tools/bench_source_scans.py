@@ -97,10 +97,6 @@ def _sized(count: int) -> int:
 def workload(case: str, root: Path) -> Callable[[], Any]:
     """Prepare deterministic inputs outside the timed region."""
     from rebrew.c_syntax import parser as c_parser
-    from rebrew.metadata.anchors import clear_anchor_cache, parse_address_anchors
-    from rebrew.metadata.bindings import source_bindings
-    from rebrew.metadata.data import save_data_metadata
-    from rebrew.metadata.functions import save_metadata
 
     functions = "".join(f"int f{i}(int x) {{ return x + {i}; }}\n" for i in range(_sized(500)))
     if case == "parse_cache":
@@ -159,6 +155,8 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
 
         return run_variable_text
     if case == "anchor_comments":
+        from rebrew.metadata.anchors import clear_anchor_cache, parse_address_anchors
+
         source = "".join(
             f"/* ADDRESS: S 0x{0x1000 + i * 16:x} */\n/* {'comment ' * 60}\n */\n"
             f'int f{i}(void) {{ const char *s = "/* not a comment */"; return {i}; }}\n'
@@ -173,6 +171,10 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
 
         return run_anchor
     if case == "data_bindings":
+        from rebrew.metadata.anchors import clear_anchor_cache
+        from rebrew.metadata.bindings import source_bindings
+        from rebrew.metadata.data import save_data_metadata
+
         base = "".join(
             f"/* ADDRESS: S 0x{0x8000 + i * 4:x} */\nint g{i};\n" for i in range(_sized(1000))
         )
@@ -195,6 +197,10 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
 
         return run_data
     if case == "prototype_lines":
+        from rebrew.metadata.anchors import clear_anchor_cache
+        from rebrew.metadata.bindings import source_bindings
+        from rebrew.metadata.functions import save_metadata
+
         save_metadata(
             root,
             {
