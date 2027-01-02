@@ -1320,9 +1320,8 @@ def _render_data_toml(
     existing: dict[str, Any] | None,
 ) -> str | None:
     """Fast format-2 TOML renderer for scalar-only data rows; None falls back to tomlkit."""
-    import json
+    from json.encoder import encode_basestring
 
-    dumps = json.dumps
     index = build_metadata_key_index(existing) if existing is not None else None
     lines: list[str] = ["format = 2\n"]
     append = lines.append
@@ -1337,13 +1336,13 @@ def _render_data_toml(
             if existing is not None
             else qualified_key(module, va_int)
         )
-        append(f"\n[{dumps(key, ensure_ascii=False)}]\n")
+        append(f"\n[{encode_basestring(key)}]\n")
         for field in order:
             if field in entry:
                 val = entry[field]
                 t = type(val)
                 if t is str:
-                    append(f"{field} = {dumps(val, ensure_ascii=False)}\n")
+                    append(f"{field} = {encode_basestring(val)}\n")
                 elif t is int:
                     append(f"{field} = {val}\n")
                 elif t is bool:
@@ -1355,7 +1354,7 @@ def _render_data_toml(
                 continue
             t = type(val)
             if t is str:
-                append(f"{field} = {dumps(val, ensure_ascii=False)}\n")
+                append(f"{field} = {encode_basestring(val)}\n")
             elif t is int:
                 append(f"{field} = {val}\n")
             elif t is bool:

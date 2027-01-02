@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Bulk data metadata writes use the string encoder directly for TOML keys and scalar string fields.
 
 - **Performance:** CLI help renders directly without loading Typer's Rich formatter.
 - **Performance:** `python -m rebrew --help` uses the root help fast path.
