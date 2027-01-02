@@ -739,25 +739,25 @@ def _verify_details_and_counts(
     for va_str, entry_data in entries.items():
         if not isinstance(entry_data, dict):
             continue
-        status = entry_data.get("status", "")
-        if entry_data.get("status"):
-            _va = try_parse_int(entry_data.get("va"), base=16)
-            if _va is None:
-                parsed_key = canonical_va_key(va_str)
-                _va = parsed_key if type(parsed_key) is int else None
-            on_library = _va is not None and _va in library_vas
-            library_total += on_library
-            if entry_data.get("passed", False):
-                passed += 1
-                library_passed += on_library
-            else:
-                failed += 1
-        if not isinstance(status, str) or not status:
+        status = entry_data.get("status")
+        if not status:
             continue
-        va = canonical_va_key(va_str)
-        if type(va) is not int:
-            continue
-        details[va] = (status, bool(entry_data.get("effective_match", False)))
+        has_text_status = isinstance(status, str)
+        key_va = canonical_va_key(va_str) if has_text_status else None
+        on_library = False
+        if library_vas:
+            count_va = try_parse_int(entry_data.get("va"), base=16)
+            if count_va is None:
+                count_va = key_va if has_text_status else canonical_va_key(va_str)
+            on_library = type(count_va) is int and count_va in library_vas
+        library_total += on_library
+        if entry_data.get("passed", False):
+            passed += 1
+            library_passed += on_library
+        else:
+            failed += 1
+        if type(key_va) is int:
+            details[key_va] = (status, bool(entry_data.get("effective_match", False)))
     return details, (passed, failed, library_passed, library_total)
 
 
