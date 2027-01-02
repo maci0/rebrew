@@ -2106,17 +2106,13 @@ def _scan_pascal(raw: bytes, va: int, section: str, min_len: int) -> list[String
 
 
 def _scan_ascii(raw: bytes, va: int, section: str, min_len: int) -> list[StringEntry]:
-    pat = _ascii_run(min_len)
-    return [
-        StringEntry(
-            va=va + m.start(),
-            size=m.end() - m.start(),
-            text=m.group().decode("ascii"),
-            kind="ascii",
-            section=section,
+    out: list[StringEntry] = []
+    for match in _ascii_run(min_len).finditer(raw):
+        body = match.group()
+        out.append(
+            StringEntry(va + match.start(), len(body), body.decode("ascii"), "ascii", section)
         )
-        for m in pat.finditer(raw)
-    ]
+    return out
 
 
 def _scan_utf16(raw: bytes, va: int, section: str, min_len: int) -> list[StringEntry]:

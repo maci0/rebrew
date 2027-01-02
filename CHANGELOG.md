@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** ASCII string scanning reuses the matched bytes for string length and decoding.
 - **Performance:** Capstone handle lookups read the cache directly after it is initialized for each thread.
 - **Performance:** The x86-32 decoder unpacks Capstone iterator state once per buffer when fallback is needed.
 - **Performance:** Single-buffer x86-32 normalization obtains a Capstone handle only when the fast decoder first falls back.
