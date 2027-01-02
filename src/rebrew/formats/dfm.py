@@ -294,8 +294,9 @@ def render(comp: Component, depth: int = 0) -> str:
     """Delphi text form: ``object``/``end`` blocks nested by *depth*."""
     pad = _INDENT * depth
     lines = [f"{pad}object {comp.name}: {comp.cls}"]
+    prop_pad = pad + _INDENT
     for prop, value in comp.props:
-        lines.append(f"{pad}{_INDENT}{prop} = {render_value(value, pad + _INDENT)}")
+        lines.append(f"{prop_pad}{prop} = {render_value(value, prop_pad)}")
     for kid in comp.kids:
         lines.append(render(kid, depth + 1))
     lines.append(f"{pad}end")
