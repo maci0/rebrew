@@ -65,9 +65,9 @@ def load_coff(obj_data: bytes) -> tuple[lief.COFF.Binary, list[lief.COFF.Symbol]
     if coff is None:
         return None
     symbols = list(coff.symbols)
-    raw_names = _coff_symbol_names(obj_data)
-    names = [
-        str(sym.name) or (raw_names[i] if len(raw_names) == len(symbols) else "")
-        for i, sym in enumerate(symbols)
-    ]
+    names = [str(sym.name) for sym in symbols]
+    if "" in names:
+        raw_names = _coff_symbol_names(obj_data)
+        if len(raw_names) == len(names):
+            names = [name or raw for name, raw in zip(names, raw_names, strict=True)]
     return coff, symbols, names

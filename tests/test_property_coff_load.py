@@ -20,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
@@ -100,6 +101,16 @@ class TestLoadCoffFuzz:
         _binary, symbols, names = out
         assert names, "mini.obj must yield at least one symbol name"
         self._assert_names_match_contract(symbols, names, _coff_symbol_names(data))
+
+    def test_named_symbols_skip_the_raw_reader(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def unexpected_raw_read(_data: bytes) -> list[str]:
+            pytest.fail("LIEF already supplied every symbol name")
+
+        monkeypatch.setattr("rebrew.formats.coff._coff_symbol_names", unexpected_raw_read)
+        out = load_coff(_MINI_OBJ_BYTES)
+        assert out is not None
+        _binary, symbols, names = out
+        assert names and names == [str(sym.name) for sym in symbols]
 
     def test_seed_corpus_thumb_arm_is_coff_none_but_arch_ok(self) -> None:
         data = _THUMB_ARM_BYTES

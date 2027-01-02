@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** COFF loading reads the raw symbol table for names only when LIEF leaves a name empty.
 - **Performance:** Library inspection checks member names before copying unselected archive payloads.
 - **Performance:** Data definition fingerprints reuse the canonical JSON encoder and build the serialized fields directly.
 - **Performance:** Data section extraction reuses immutable zero-filled buffers for repeated symbol sizes.
