@@ -13,6 +13,7 @@
 - **Performance:** Include rebasing skips files without a preprocessor marker.
 - **Performance:** Verification reuses resolved source paths when looking up cached source bytes.
 - **Performance:** Header fingerprinting skips decoding files that cannot contain include directives.
+- **Performance:** Compile cache keys skip the source encoding step in the time-macro check when no macro markers are present.
 - **Fix:** Header fingerprinting follows nested includes whose keyword is split by a trigraph continuation.
 - **Performance:** Metadata indexes parse canonical eight-digit addresses without a regex match.
 - **Performance:** Metadata key lookups format a new address only when the index has no usable spelling, reusing the normalized module.

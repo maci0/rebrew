@@ -3758,7 +3758,9 @@ def _closure_carries_time_macros(
     directory fingerprint) never proves absence, so it counts as carrying:
     salting is the safe answer when the reached set is unknown.
     """
-    if _TIME_VARYING_RE.search(source_content.encode("utf-8", "surrogateescape")):
+    if "__" in source_content and _TIME_VARYING_RE.search(
+        source_content.encode("utf-8", "surrogateescape")
+    ):
         return True
     check_msvc = flags_style != "posix"
     inc_tuple = tuple(include_dirs)
