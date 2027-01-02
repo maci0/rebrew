@@ -293,6 +293,7 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
     norm_ops = normalize_operands
     iter_state: Any = False
     csh: Any = None
+    disasm_iter: Any = None
     pos = 0
     while pos < code_len:
         op0 = code[pos]
@@ -617,18 +618,19 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
                 md = capstone_handle(arch, mode)
             csh = getattr(md, "csh", None)
             iter_state = cs_iter_state() if csh is not None else None
-        if iter_state is not None:
-            (
-                disasm_iter,
-                c_code,
-                c_size,
-                c_addr,
-                c_code_ref,
-                c_size_ref,
-                c_addr_ref,
-                insn,
-                insn_ref,
-            ) = iter_state
+            if iter_state is not None:
+                (
+                    disasm_iter,
+                    c_code,
+                    c_size,
+                    c_addr,
+                    c_code_ref,
+                    c_size_ref,
+                    c_addr_ref,
+                    insn,
+                    insn_ref,
+                ) = iter_state
+        if disasm_iter is not None:
             insn_slice = code[pos : pos + X86_MAX_INSN_BYTES]
             c_code.value = insn_slice
             c_size.value = len(insn_slice)

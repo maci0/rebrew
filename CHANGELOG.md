@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** The x86-32 decoder unpacks Capstone iterator state once per buffer when fallback is needed.
 - **Performance:** Single-buffer x86-32 normalization obtains a Capstone handle only when the fast decoder first falls back.
 - **Performance:** Instruction normalization caches resolved architecture and mode settings while continuing to obtain thread-local Capstone handles.
 - **Performance:** The x86-32 normalizer reuses branch text prefixes, comparison keys, and signed short offsets.
