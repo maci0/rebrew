@@ -40,6 +40,26 @@ def _keyed(keys: str, base: int) -> list[NormalizedInsn]:
 
 
 class TestNormalization:
+    def test_capstone_handle_is_requested_once_at_first_fallback(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compare import instruction_clones
+
+        original = instruction_clones.capstone_handle
+        calls = []
+
+        def track_handle(arch: int, mode: int) -> object:
+            calls.append((arch, mode))
+            return original(arch, mode)
+
+        code = bytes.fromhex("550fb6c00fb6c1c3")
+        expected = normalized_instructions(code, 0x1000, _via_full_capstone=True)
+        monkeypatch.setattr(instruction_clones, "capstone_handle", track_handle)
+        assert _insns(b"\x55\xc3")
+        assert calls == []
+        assert _insns(code) == expected
+        assert len(calls) == 1
+
     def test_registers_and_immediates_masked(self) -> None:
         assert normalize_operands("eax, ebx") == "R, R"
         assert normalize_operands("esp, 4") == "R, IMM"

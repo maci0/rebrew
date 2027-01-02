@@ -612,6 +612,9 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
                 continue
 
         if iter_state is False:
+            if md is None:
+                arch, mode, _ = _normalizer_mode(DEFAULT_CS_ARCH, DEFAULT_CS_MODE)
+                md = capstone_handle(arch, mode)
             csh = getattr(md, "csh", None)
             iter_state = cs_iter_state() if csh is not None else None
         if iter_state is not None:
@@ -663,12 +666,10 @@ def _normalizer_mode(cs_arch: int | str, cs_mode: int | str) -> tuple[int, int, 
     return arch, mode, arch == default_arch and mode == default_mode
 
 
-def _resolve_normalizer(
-    cs_arch: int | str, cs_mode: int | str, *, via_full_capstone: bool = False
-) -> tuple[Any, bool]:
+def _resolve_normalizer(cs_arch: int | str, cs_mode: int | str) -> tuple[Any, bool]:
     """Resolve Capstone handle and whether the x86-32 fast decoder applies."""
     arch, mode, use_fast = _normalizer_mode(cs_arch, cs_mode)
-    return capstone_handle(arch, mode), use_fast and not via_full_capstone
+    return capstone_handle(arch, mode), use_fast
 
 
 def _normalize_with_handle(code: bytes, va: int, md: Any, use_fast: bool) -> list[NormalizedInsn]:
@@ -704,8 +705,10 @@ def normalized_instructions(
     """
     if not code:
         return []
-    md, use_fast = _resolve_normalizer(cs_arch, cs_mode, via_full_capstone=_via_full_capstone)
-    return _normalize_with_handle(code, va, md, use_fast)
+    arch, mode, use_fast = _normalizer_mode(cs_arch, cs_mode)
+    if use_fast and not _via_full_capstone:
+        return _x86_32_normalized_instructions(code, va, None)
+    return _normalize_with_handle(code, va, capstone_handle(arch, mode), False)
 
 
 if __debug__ and os.environ.get("REBREW_SELFCHECK") == "1":
