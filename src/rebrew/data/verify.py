@@ -112,9 +112,9 @@ def verify_data_bytes(
         got = actual_get(va)
         exp_mv = memoryview(exp)[:size] if exp is not None else None
         got_mv = memoryview(got)[:size] if got is not None else None
+        byte_buffers = type(exp) is bytes and type(got) is bytes
         equal_bytes = (
-            type(exp) is bytes
-            and type(got) is bytes
+            byte_buffers
             and exp_mv is not None
             and got_mv is not None
             and len(exp_mv) == len(got_mv)
@@ -142,14 +142,16 @@ def verify_data_bytes(
             missing.append(((module, va), name))
             continue
         assert exp_mv is not None and got_mv is not None
-        if equal_bytes or exp_mv == got_mv:
+        if equal_bytes or (not byte_buffers and exp_mv == got_mv):
             row["status"] = "VERIFIED"
             matched += 1
             continue
         lo, hi = 0, size
         while hi - lo > 64:
             mid = (lo + hi) // 2
-            if exp_mv[lo:mid] == got_mv[lo:mid]:
+            prefix = exp_mv[lo:mid]
+            same_prefix = got.startswith(prefix, lo) if byte_buffers else prefix == got_mv[lo:mid]
+            if same_prefix:
                 lo = mid
             else:
                 hi = mid

@@ -69,6 +69,24 @@ class TestCoverageReporting:
         assert row["status"] == status
         assert row["input_hash"] == digest.hexdigest()
 
+    def test_first_difference_after_a_long_shared_prefix(self, tmp_path: Path) -> None:
+        from rebrew.data.verify import verify_data_bytes
+
+        meta = tmp_path / "rebrew-data.toml"
+        _write(
+            meta, 'format = 2\n["SERVER.0x1000"]\nname = "g_a"\nsize = 8192\nsection = ".data"\n'
+        )
+        expected = b"a" * 8192
+        offset = 4097
+        actual = expected[:offset] + b"b" + expected[offset + 1 : -1] + b"c"
+        result = verify_data_bytes(
+            metadata_path=meta,
+            expected={0x1000: expected},
+            actual={0x1000: actual},
+            sizes={0x1000: len(expected)},
+        )
+        assert result["results"][0]["first_diff"] == offset
+
     def test_symbol_with_no_file_bytes_is_counted_not_hidden(self, tmp_path: Path) -> None:
         """The guild-rebrew case: 2 named, 1 comparable, so coverage is 50%."""
         from rebrew.data.verify import verify_data_bytes

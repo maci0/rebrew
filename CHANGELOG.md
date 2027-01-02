@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Data verification searches for the first mismatch using direct byte-prefix comparisons.
 - **Performance:** Data verification reuses the reference digest after confirming that the built span contains identical bytes.
 - **Performance:** Data symbol sizing reuses the lazy architecture helper when inferring sizes from C types.
 - **Performance:** File similarity counts equal chunks directly before comparing differing chunks byte by byte.
