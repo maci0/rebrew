@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Zero-address section checks avoid constructing and searching a list of mapped sections.
 - **Performance:** Mapped-address checks read the shared section index without a preliminary address lookup.
 - **Performance:** Binary section lookups reuse the bisect import across queries.
 - **Fix:** Section lookups rebuild a stale index after an in-place row replacement and accept aliased section keys.

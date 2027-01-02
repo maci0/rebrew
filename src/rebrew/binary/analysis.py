@@ -814,7 +814,12 @@ def is_inside(info: BinaryInfo, va: int) -> bool:
             at = bisect_right(starts, va) - 1
             continue
         if va < section.va + section.size:
-            return bool(section.va) or section in mapped_sections(info)
+            # A zero-address ELF row is mapped only in an all-zero layout.
+            return (
+                bool(section.va)
+                or getattr(info, "format", "") != "elf"
+                or not any(row.va for row in sections.values())
+            )
         at -= 1
     return False
 
