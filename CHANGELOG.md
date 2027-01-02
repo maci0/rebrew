@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Coverage cells reuse their column span and avoid repeated division at row boundaries.
 - **Performance:** Catalog coverage discards function extents outside the requested section before merging ranges.
 - **Performance:** Coverage merging skips the NumPy sort when range starts are already ordered.
 - **Performance:** Catalog status counts track the highest-priority binding directly at shared addresses.

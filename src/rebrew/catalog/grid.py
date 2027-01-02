@@ -363,15 +363,11 @@ def _build_cells(
         while cols_left > 0:
             avail = columns - col
             take_cols = min(avail, cols_left)
-            rem_bytes = seg_end - cur
-            max_bytes = take_cols * unit_bytes
-            take_bytes = min(max_bytes, rem_bytes)
-            span = (take_bytes + unit_m1) // unit_bytes
-            cell_end = cur + take_bytes
+            cell_end = min(cur + take_cols * unit_bytes, seg_end)
             cell_dict: dict[str, Any] = {
                 "start": cur,
                 "end": cell_end,
-                "span": span,
+                "span": take_cols,
                 "state": state,
                 "functions": seg_fns,
             }
@@ -380,10 +376,10 @@ def _build_cells(
             if seg_parent:
                 cell_dict["parent_function"] = seg_parent
             cells_append(cell_dict)
-            col += span
-            if col >= columns:
-                col %= columns
-            cols_left -= span
+            col += take_cols
+            if col == columns:
+                col = 0
+            cols_left -= take_cols
             cur = cell_end
     return cells
 
