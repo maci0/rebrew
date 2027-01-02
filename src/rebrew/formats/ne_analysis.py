@@ -464,10 +464,9 @@ def internal_far_calls(ne: NeImage) -> dict[tuple[int, int], tuple[int, int]]:
         raw = ne.seg_bytes(segment.index - 1)
         direct: dict[int, tuple[int, int] | None] = {}
         chained: dict[int, tuple[int, int] | None] = {}
-        # (kind, word) -> record values that walked on from it, at most two. Repeating a
-        # walked value re-claims the same chain; once two values walked, every further
-        # chained claim is already a conflict. So each word is walked at most twice per kind.
-        walked: dict[tuple[int, int], set[tuple[int, int]]] = {}
+        # Track the first value at each word and kind. None marks two different
+        # values: further chains through that word cannot add a new claim.
+        walked: dict[tuple[int, int], tuple[int, int] | None] = {}
         for location, fixup in records:
             kind = fixup.address_type & 0xF
             if (
@@ -480,12 +479,13 @@ def internal_far_calls(ne: NeImage) -> dict[tuple[int, int], tuple[int, int]]:
             field = 3 if kind == SOURCE_SELECTOR else 1
             values = (fixup.target, fixup.addend if kind == SOURCE_FAR_POINTER else 0)
             for word in walk_fixup_chain(raw, location):
-                walkers = walked.setdefault((kind, word), set())
-                done = values in walkers or len(walkers) >= 2
+                key = (kind, word)
+                previous = walked.get(key, ())
+                done = previous is None or previous == values
                 if done and word != location:
                     break
-                if len(walkers) < 2:
-                    walkers.add(values)
+                if not done:
+                    walked[key] = None if previous else values
                 site = word - field
                 if site >= 0 and site + 5 <= len(raw) and raw[site] == FAR_CALL_OPCODE:
                     offset = u16(raw, site + 1) if kind == SOURCE_SELECTOR else fixup.addend
