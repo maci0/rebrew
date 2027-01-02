@@ -47,7 +47,7 @@ def rebase_includes(text: str, source_dir: Path, output_dir: Path) -> str:
     spelling and configured include-path lookup. Lexical directive selection
     avoids changing include-like text in comments or string literals.
     """
-    if "include" not in text:
+    if "include" not in text or "#" not in text:
         return text
     resolved_output = resolved_path(output_dir)
     resolved_source = resolved_path(source_dir)

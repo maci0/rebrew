@@ -10,6 +10,7 @@
 - **Performance:** MSVC syntax masking reuses directive status across tokens on the same line and across continued macro lines. Source with no preprocessor markers skips the checks entirely.
 - **Performance:** The MSVC attribute scanner reuses parsed spans for repeated attributes and skips delimiter handling for ordinary characters.
 - **Performance:** Rebasing C includes resolves each distinct header spelling once per source file. Plain POSIX filenames share one relative-directory calculation.
+- **Performance:** Include rebasing skips files without a preprocessor marker.
 - **Performance:** Metadata indexes parse canonical eight-digit addresses without a regex match.
 - **Performance:** Metadata key lookups format a new address only when the index has no usable spelling, reusing the normalized module.
 
