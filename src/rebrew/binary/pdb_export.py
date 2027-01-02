@@ -428,7 +428,7 @@ def data_symbols(cfg: Any) -> list[DataSymbol]:
     bookkeeping, not objects, and are left out, as are unnamed rows.
     """
     from rebrew.data.scan import scan_globals
-    from rebrew.metadata.data import load_data_metadata, module_visible_to_target
+    from rebrew.metadata.data import load_data_metadata, module_visible_in_scope, target_scope
 
     by_va: dict[int, DataSymbol] = {}
     scan = scan_globals(cfg.reversed_dir, cfg=cfg)
@@ -436,11 +436,18 @@ def data_symbols(cfg: Any) -> list[DataSymbol]:
         if not entry.has_address or entry.storage_kind == "span" or entry.va in by_va:
             continue
         by_va[entry.va] = DataSymbol(entry.va, entry.name, entry.type_str, entry.size or None)
+    scope = target_scope(cfg)
+    visible_modules: dict[str, bool] = {}
+    visible_get = visible_modules.get
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
         name = fields.get("name")
         if not isinstance(name, str) or not name or fields.get("storage_kind") == "span":
             continue
-        if not module_visible_to_target(module, cfg):
+        visible = visible_get(module)
+        if visible is None:
+            visible = module_visible_in_scope(module, scope)
+            visible_modules[module] = visible
+        if not visible:
             continue
         row_type = fields.get("type") if isinstance(fields.get("type"), str) else ""
         row_size = fields.get("size") if isinstance(fields.get("size"), int) else None

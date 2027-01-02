@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** PDB export snapshots the target scope and reuses visibility decisions while collecting data symbols.
 - **Performance:** Todo reuses target visibility decisions for rows in the same module when collecting data drift.
 - **Performance:** Todo aggregates cached extern declarations in batches when counting callers.
 - **Performance:** Status only parses verify-cache addresses for library counts when the target has library functions.
