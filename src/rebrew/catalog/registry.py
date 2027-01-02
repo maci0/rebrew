@@ -7,6 +7,7 @@ The inventory is the only size source.
 
 import functools
 import logging
+import re
 from typing import Any, TypedDict
 lazy import struct
 lazy from collections.abc import Mapping, Sequence
@@ -90,6 +91,9 @@ def _entry_for(
 # ---------------------------------------------------------------------------
 
 
+_X86_NON_PADDING = re.compile(rb"[^\x90\xcc]")
+
+
 class JumpTableProbe:
     """Pre-resolved jump-table probe for one (arch, endian) pair.
 
@@ -108,21 +112,27 @@ class JumpTableProbe:
     def __call__(self, data: bytes, section_va: int, section_size: int) -> bool:
         """Apply the jump-table test with this probe's resolved shape."""
         ptr_size = self._ptr_size
-        if len(data) < 2 * ptr_size:
+        length = len(data)
+        if length < 2 * ptr_size:
             return False
         off = 0
         if self._is_x86:
-            while off < len(data) and data[off] in (0x90, 0xCC):
+            while off < length and data[off] in (0x90, 0xCC):
                 off += 1
+                if off == 8:
+                    match = _X86_NON_PADDING.search(data, off)
+                    off = match.start() if match is not None else length
+                    break
             # NOP/INT3 padding must be whole pointers; 1 to ptr_size-1 bytes
             # would misalign every slot.
-            hotpatch = off + 1 < len(data) and data[off] == 0x8B and data[off + 1] == 0xFF
+            hotpatch = off + 1 < length and data[off] == 0x8B and data[off + 1] == 0xFF
             if off % ptr_size != 0:
                 return False
             if hotpatch:
                 off += 2
         # The bytes after the prefix are a whole number of pointer-sized entries.
-        if (len(data) - off) < 2 * ptr_size or (len(data) - off) % ptr_size != 0:
+        remaining = length - off
+        if remaining < 2 * ptr_size or remaining % ptr_size != 0:
             return False
         first, second = self._pair.unpack_from(data, off)
         end = section_va + section_size

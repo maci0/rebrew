@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Jump-table probes skip long x86 padding prefixes without a Python byte loop.
 - **Performance:** Coverage exports tally statuses as function rows are emitted.
 - **Performance:** Coverage cells reuse their column span and avoid repeated division at row boundaries.
 - **Performance:** Catalog coverage discards function extents outside the requested section before merging ranges.
