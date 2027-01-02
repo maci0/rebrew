@@ -240,27 +240,33 @@ def extract_tus(
     global_funcs: list[tuple[int, int, str, str]] = []
 
     current_file = ""
+    file_type = lief.ELF.Symbol.TYPE.FILE
+    function_type = lief.ELF.Symbol.TYPE.FUNC
     for sym in img.elf.symtab_symbols:
         sname = _sym_name(sym.name)
-        if sym.type == lief.ELF.Symbol.TYPE.FILE:
+        symbol_type = sym.type
+        if symbol_type == file_type:
             current_file = sname
             continue
         va = int(sym.value)
-        sz = int(sym.size)
-        bind = sym.binding.name
         if img.is_arm and va != 0:
             va &= ~1
 
+        in_text = bool(current_file) and text_lo <= va < text_hi
+        if in_text and (sname in ("$t", "$a", "$x") or sname.startswith(("$t.", "$a.", "$x."))):
+            mapping_anchors.setdefault(va, current_file)
+
+        if symbol_type != function_type or va == 0:
+            continue
+        sz = int(sym.size)
+        if sz == 0:
+            continue
+        bind = sym.binding.name
         if current_file:
-            if text_lo <= va < text_hi and (
-                sname in ("$t", "$a", "$x") or sname.startswith(("$t.", "$a.", "$x."))
-            ):
+            if in_text and mapping_anchors:
                 mapping_anchors.setdefault(va, current_file)
-            if sym.type == lief.ELF.Symbol.TYPE.FUNC and va != 0 and sz != 0:
-                if text_lo <= va < text_hi and mapping_anchors:
-                    mapping_anchors.setdefault(va, current_file)
-                local_funcs.append((current_file, va, sz, sname, bind))
-        elif sym.type == lief.ELF.Symbol.TYPE.FUNC and va != 0 and sz != 0:
+            local_funcs.append((current_file, va, sz, sname, bind))
+        else:
             global_funcs.append((va, sz, sname, bind))
 
     sorted_anchor_vas = sorted(mapping_anchors)

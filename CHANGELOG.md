@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** ELF translation-unit extraction reads symbol sizes and bindings only for eligible functions.
 - **Performance:** ELF translation-unit grouping creates each group once, when its first function is added.
 - **Performance:** NE entry-table parsing skips entire constant bundles while preserving ordinal numbering.
 - **Performance:** NE resident export parsing reuses the table limit and the validated end offset of each name.
