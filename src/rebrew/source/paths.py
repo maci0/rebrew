@@ -2,6 +2,7 @@
 
 import re
 lazy import os
+lazy import stat
 lazy from pathlib import Path
 
 lazy from rebrew.c_syntax.parser import parse_c_source as parse_c_source
@@ -19,6 +20,26 @@ _INCLUDE_SCAN_RE = re.compile(
 )
 
 
+def _resolved_header(source_dir: Path, resolved_source: Path, name: str) -> Path | None:
+    """Resolve one quoted include, using the resolved directory for a plain filename."""
+    relative = Path(name)
+    if relative.is_absolute():
+        return None
+    if os.name == "posix" and relative.name == name and name != "..":
+        candidate = resolved_source / name
+        try:
+            mode = candidate.lstat().st_mode
+        except FileNotFoundError, NotADirectoryError:
+            return None
+        except OSError:
+            pass
+        else:
+            if not stat.S_ISLNK(mode):
+                return candidate if stat.S_ISREG(mode) else None
+    target = resolved_path(source_dir / name)
+    return target if target.is_file() else None
+
+
 def rebase_includes(text: str, source_dir: Path, output_dir: Path) -> str:
     """Respell existing quoted headers relative to the destination directory.
 
@@ -29,7 +50,8 @@ def rebase_includes(text: str, source_dir: Path, output_dir: Path) -> str:
     if "include" not in text:
         return text
     resolved_output = resolved_path(output_dir)
-    if resolved_path(source_dir) == resolved_output:
+    resolved_source = resolved_path(source_dir)
+    if resolved_source == resolved_output:
         return text
     edits: list[tuple[int, int, str]] = []
     rebased_names: dict[str, str | None] = {}
@@ -38,12 +60,12 @@ def rebase_includes(text: str, source_dir: Path, output_dir: Path) -> str:
         if name is None:
             continue
         if name not in rebased_names:
-            rebased = None
-            if not Path(name).is_absolute():
-                target = resolved_path(source_dir / name)
-                if target.is_file():
-                    rebased = Path(os.path.relpath(target, resolved_output)).as_posix()
-            rebased_names[name] = rebased
+            target = _resolved_header(source_dir, resolved_source, name)
+            rebased_names[name] = (
+                Path(os.path.relpath(target, resolved_output)).as_posix()
+                if target is not None
+                else None
+            )
         if (rebased := rebased_names[name]) is not None:
             edits.append((match.start(1), match.end(1), rebased))
     if not edits:
