@@ -762,11 +762,12 @@ def build_graph(
                 fn_uses = {
                     name: function_uses.get(line, set()) for name, line in lines_by_name.items()
                 }
+        extern_names = set(externs)
         return [
             raw_names,
             externs,
-            {name: sorted(uses.intersection(externs)) for name, uses in fn_uses.items()},
-            sorted(global_uses.intersection(externs)),
+            {name: sorted(uses & extern_names) for name, uses in fn_uses.items()},
+            sorted(global_uses & extern_names),
         ]
 
     def _parse_one(
@@ -822,6 +823,15 @@ def build_graph(
             global_uses = set()
 
         stem = cfile.stem
+        global_callees = [n for n in externs if n in global_uses] if global_uses else []
+        # Sparse uses can be sorted by declaration order. Repeated extern
+        # declarations must retain every occurrence in their original positions.
+        order = (
+            {n: i for i, n in enumerate(externs)}
+            if len(fn_annos) > 1 and len(externs) >= 16
+            else {}
+        )
+        sparse_limit = len(externs) // 4 if len(order) == len(externs) else 0
         for va, sym, name, status, size in fn_annos:
             key = f"va:0x{int(va):08x}" if va is not None else f"sym:{sym or stem}"
             label = sym or stem
@@ -839,10 +849,12 @@ def build_graph(
             else:
                 fn_uses = fn_uses_by_name.get(name)
                 if fn_uses is not None:
-                    if fn_uses:
-                        callees = [n for n in externs if n in global_uses or n in fn_uses]
+                    if not fn_uses:
+                        callees = global_callees
+                    elif len(fn_uses) + len(global_uses) <= sparse_limit:
+                        callees = sorted(fn_uses | global_uses, key=order.__getitem__)
                     else:
-                        callees = [n for n in externs if n in global_uses]
+                        callees = [n for n in externs if n in global_uses or n in fn_uses]
                 else:
                     callees = externs
             file_callers.append((key, callees))

@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Dependency graphs reuse extern sets and order only the callees used by functions with sparse references.
 - **Performance:** Instruction submatching reports a complete common prefix directly without a quadratic search.
 - **Performance:** Unordered section tiling filters crowded candidate groups by their second unmasked byte.
 - **Performance:** Library section tiling compares unrelocated code in place and reuses existing relocation masks.

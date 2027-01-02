@@ -160,6 +160,33 @@ class TestBuildGraph:
         assert "Helper" in callees_b
         assert "Other" not in callees_b
 
+    def test_sparse_uses_keep_declaration_order_and_global_callees(self, tmp_path: Path) -> None:
+        lines = [f"extern int __cdecl Imported{i}(void);" for i in range(20)]
+        lines.extend(
+            [
+                "int (*global_fn)(void) = Imported7;",
+                "/* ADDRESS: SERVER 0x10001000 */",
+                "int __cdecl FuncA(void) { return Imported12() + Imported2(); }",
+                "/* ADDRESS: SERVER 0x10002000 */",
+                "int __cdecl FuncB(void) { return 0; }",
+            ]
+        )
+        write_source(
+            tmp_path / "merged.c",
+            "\n".join(lines),
+            metadata_fields={
+                "SERVER.0x10001000": {"status": "RELOC"},
+                "SERVER.0x10002000": {"status": "STUB"},
+            },
+        )
+        _, edges, _ = build_graph(tmp_path, cfg=self._cfg(tmp_path))
+        assert edges == [
+            (self._va_key(0x10001000), "Imported2"),
+            (self._va_key(0x10001000), "Imported7"),
+            (self._va_key(0x10001000), "Imported12"),
+            (self._va_key(0x10002000), "Imported7"),
+        ]
+
     def test_multi_function_file(self, tmp_path) -> None:
         """build_graph captures ALL annotations of a multi-function file.
 
