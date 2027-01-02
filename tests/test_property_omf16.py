@@ -249,6 +249,13 @@ class TestOmf16BranchRelocations:
         assert actual == code
         assert relocs == {1: "rel16"}
 
+        relocs.clear()
+        assert parse_obj_omf16(Path("branch.obj"), "main", data=data) == (code, {1: "rel16"})
+        rewritten = b"\x90" * len(code)
+        replacement = _record(0x96, _name_list([b"_main"]))
+        replacement += _record(0xC2, b"\xaa" * _NEAR_C2_HEADER + rewritten)
+        assert parse_obj_omf16(Path("branch.obj"), "main", data=replacement) == (rewritten, {})
+
 
 def test_omf16_prefixed_far_slot_starts_after_opcode() -> None:
     code = bytes.fromhex("2e 66 9a 78 56 34 12 9a bc")

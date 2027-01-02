@@ -41,6 +41,7 @@ lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_model import read_binary_capped
+lazy from rebrew.utils import BoundedLRU
 
 _PRINTABLE_ASCII = re.compile(rb"[\x20-\x7e]*")
 # Legacy x86 prefix bytes that may precede a primary opcode.
@@ -81,6 +82,7 @@ class _MemoEntry:
     name_index: dict[str, int]
     fixup_keys: tuple[int, ...]
     fixup_items: tuple[tuple[int, str], ...]
+    symbol_results: BoundedLRU[str, tuple[bytes, dict[int, str]]]
 
 
 def _parse_name_list(body: bytes) -> list[str]:
@@ -626,6 +628,9 @@ def _get_memo_entry(path: Path, data: bytes) -> _MemoEntry:
         name_index=name_index,
         fixup_keys=tuple(o for o, _ in fixup_items),
         fixup_items=fixup_items,
+        symbol_results=BoundedLRU(
+            4 * 1024 * 1024, getsizeof=lambda result: len(result[0]) + 64 * len(result[1]) + 256
+        ),
     )
     with _OBJECT_MEMO_LOCK:
         raced = _OBJECT_MEMO.get(key)
@@ -685,7 +690,14 @@ def parse_obj_omf16(
     if data is None:
         data = _read_capped(path)
     entry = _get_memo_entry(path, data)
-    code, slots = _match_symbol_entry(entry, symbol)
+    cached = entry.symbol_results.get(symbol)
+    if cached is None:
+        code, slots = _match_symbol_entry(entry, symbol)
+        if code is not None:
+            entry.symbol_results.put(symbol, (code, slots.copy()))
+    else:
+        code, cached_slots = cached
+        slots = cached_slots.copy()
     if external_fixups is not None and code is not None and entry.mod.use32:
         mod = entry.mod
         for candidate in _symbol_candidates(symbol):
