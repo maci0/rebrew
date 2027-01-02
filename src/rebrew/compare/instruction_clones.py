@@ -168,6 +168,19 @@ _MODRM_REG_RM_OPS: dict[int, tuple[str, bool]] = {
     0x8B: ("mov", True),
 }
 
+# Register-direct ModR/M forms have only 64 operand pairs per opcode.
+_MODRM_REGISTER_TEXT = {
+    opcode: (
+        f"{mnemonic} R, R",
+        tuple(
+            f"{mnemonic} {reg}, {rm}" if reg_is_dst else f"{mnemonic} {rm}, {reg}"
+            for reg in _REG32
+            for rm in _REG32
+        ),
+    )
+    for opcode, (mnemonic, reg_is_dst) in _MODRM_REG_RM_OPS.items()
+}
+
 _UNPACK_I32 = struct.Struct("<i").unpack_from
 _UNPACK_U32 = struct.Struct("<I").unpack_from
 _UNPACK_U16 = struct.Struct("<H").unpack_from
@@ -245,6 +258,7 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
     jcc_mnems = X86_32_JCC_MNEMS
     grp1_mnems = X86_32_GRP1_MNEMS
     modrm_ops = _MODRM_REG_RM_OPS
+    modrm_register_text = _MODRM_REGISTER_TEXT
     unpack_i32 = _UNPACK_I32
     unpack_u32 = _UNPACK_U32
     unpack_u16 = _UNPACK_U16
@@ -265,19 +279,16 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
         # Common ModR/M ALU + mov + test
         spec = modrm_ops.get(op0)
         if spec is not None and pos + 2 <= code_len:
-            mnem, reg_is_dst = spec
             modrm = code[pos + 1]
             mod = modrm >> 6
-            reg_r = reg32[(modrm >> 3) & 7]
-            rm = modrm & 7
             if mod == 3:
-                rm_r = reg32[rm]
-                if reg_is_dst:
-                    append(insn_cls(cur_va, 2, f"{mnem} {reg_r}, {rm_r}", f"{mnem} R, R"))
-                else:
-                    append(insn_cls(cur_va, 2, f"{mnem} {rm_r}, {reg_r}", f"{mnem} R, R"))
+                key, texts = modrm_register_text[op0]
+                append(insn_cls(cur_va, 2, texts[modrm & 0x3F], key))
                 pos += 2
                 continue
+            mnem, reg_is_dst = spec
+            reg_r = reg32[(modrm >> 3) & 7]
+            rm = modrm & 7
             if mod == 0:
                 if rm not in (4, 5):
                     rm_r = reg32[rm]

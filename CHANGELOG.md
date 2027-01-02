@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** The x86-32 normalizer reuses preformatted text and keys for register-direct ModR/M instructions.
 - **Performance:** Immediate normalization skips positions that begin with neither a sign nor a digit.
 - **Performance:** Register normalization checks the first letter before trying register-name alternatives.
 - **Performance:** Register normalization uses a word boundary at the start of register names.
