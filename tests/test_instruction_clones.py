@@ -77,6 +77,16 @@ class TestFindCommonRuns:
         right = _insns(UNRELATED)
         assert find_common_runs(left, right) == []
 
+    @pytest.mark.parametrize("swap", [False, True])
+    def test_contained_long_stream_uses_earliest_occurrence(self, swap: bool) -> None:
+        keys = "abcd" * 64
+        short = _keyed(keys, 0x1000)
+        long = _keyed("x" + keys + "y" + keys, 0x2000)
+        left, right = (long, short) if swap else (short, long)
+        starts = (0x2001, 0x1000) if swap else (0x1000, 0x2001)
+        runs = find_common_runs(left, right)
+        assert [(run.left_va, run.right_va, run.length) for run in runs] == [(*starts, len(keys))]
+
     def test_run_below_minimum_is_dropped(self) -> None:
         left = _insns(PROLOGUE + EPILOGUE)
         right = _insns(EPILOGUE + b"\xb8\x01\x00\x00\x00")

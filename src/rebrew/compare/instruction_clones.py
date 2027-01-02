@@ -767,6 +767,24 @@ if __debug__ and os.environ.get("REBREW_SELFCHECK") == "1":
 # ---------------------------------------------------------------------------
 
 
+def _complete_match_offset(shorter: list[str], longer: list[str]) -> int:
+    """Find the earliest full occurrence in long streams, or a shared prefix."""
+    width = len(shorter)
+    if shorter == longer[:width]:
+        return 0
+    if width < 256:
+        return -1
+    # One character per distinct key gives str.find instruction boundaries
+    # and preserves exact key equality, even when keys contain delimiters.
+    symbols = {key: chr(i) for i, key in enumerate(set(longer))}
+    try:
+        needle = "".join(map(symbols.__getitem__, shorter))
+    except KeyError:
+        return -1
+    haystack = "".join(map(symbols.__getitem__, longer))
+    return haystack.find(needle)
+
+
 def _matching_blocks(
     left_keys: list[str], right_keys: list[str], min_run: int
 ) -> list[tuple[int, int, int]]:
@@ -820,16 +838,16 @@ def find_common_runs(
     right_keys = [insn.key for insn in right]
     width = min(len(left_keys), len(right_keys))
     if len(left_keys) < len(right_keys):
-        complete_prefix = left_keys == right_keys[:width]
+        left_start, right_start = 0, _complete_match_offset(left_keys, right_keys)
     elif len(left_keys) > len(right_keys):
-        complete_prefix = left_keys[:width] == right_keys
+        left_start, right_start = _complete_match_offset(right_keys, left_keys), 0
     else:
-        complete_prefix = left_keys == right_keys
+        left_start, right_start = (0 if left_keys == right_keys else -1), 0
 
-    # A common prefix covering one stream is already the earliest possible
-    # longest block. Match the terminal empty block that difflib reports.
-    if complete_prefix:
-        blocks = [(0, 0, width), (len(left), len(right), 0)]
+    # A match covering one stream is necessarily maximal. Keep the earliest
+    # occurrence and the terminal empty block that difflib reports.
+    if left_start >= 0 and right_start >= 0:
+        blocks = [(left_start, right_start, width), (len(left), len(right), 0)]
     else:
         # A qualifying run contains a shared window no longer than the
         # requested minimum. Cap the window to bound the cost of screening
