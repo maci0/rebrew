@@ -93,6 +93,8 @@ MAX_CLUSTER_CANDIDATES = 4000
 #: Optional leading sign collapses Capstone ``-1`` / ``+0x10`` to ``IMM``
 #: (same key the hand decoder writes for signed imm8), not ``-IMM``.
 _IMMEDIATE_RE = re.compile(r"[+-]?(?:0x[0-9a-fA-F]+|\d+)\b")
+# The earlier integer parse accepted a base prefix on the digits as well.
+_SOLE_HEX_RE = re.compile(r"[+-]?0x(?:0[xX])?[0-9a-fA-F]+")
 
 
 # ---------------------------------------------------------------------------
@@ -225,21 +227,8 @@ def normalize_operands(op_str: str) -> str:
         return ""
     # Sole immediate (optional sign): Capstone jump/call targets and signed
     # imm forms. Keep this ahead of the register stripper.
-    sole = op_str[1:] if op_str[0] in "+-" else op_str
-    if (
-        len(sole) > 2
-        and sole[0] == "0"
-        and sole[1] == "x"
-        and " " not in op_str
-        and "," not in op_str
-    ):
-        tail = sole[2:]
-        if tail.isascii() and tail.isalnum():
-            try:
-                int(tail, 16)
-                return "IMM"
-            except ValueError:
-                pass
+    if _SOLE_HEX_RE.fullmatch(op_str):
+        return "IMM"
     return _IMMEDIATE_RE.sub("IMM", normalized_operands(SimpleNamespace(op_str=op_str)))
 
 

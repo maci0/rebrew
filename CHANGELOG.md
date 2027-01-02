@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Normalize standalone hexadecimal operands with one pattern match.
 - **Performance:** Duplicate-instruction clustering collects keys directly for each grouping string.
 - **Performance:** Containment checks compare instruction slices directly when stream lengths differ by at most eight instructions.
 - **Performance:** Instruction comparisons skip alignment when one long instruction stream fully contains the other.
