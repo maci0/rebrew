@@ -446,20 +446,36 @@ _NUMBER_RE = re.compile(r"(?:[-+]\s*)?\b(?:0x[0-9a-f]+|\d+|g)\b")
 _MEM_SIZE_RE = re.compile(r"\b(?:byte|word|dword|fword|qword|tbyte|xmmword|ymmword|zmmword)\b")
 
 
-def _levels(insn: Any, register_re: re.Pattern[str]) -> tuple[str, str, str, str]:
+def _levels(l0: str, register_re: re.Pattern[str]) -> tuple[str, str, str, str]:
     """Comparison keys of one instruction from L0 (exact) to L3 (mnemonic only).
 
     L1 folds register names to ``REG``; L2 also folds immediates, displacements
     (with their sign) and folded addresses to ``IMM`` and memory sizes to
     ``MEM_SIZE``, after resembl's lexer normalization.
     """
-    l0 = normalize_instruction(insn)
     mnemonic, _, operands = l0.partition(" ")
     folded = register_re.sub("REG", operands)
     l1 = f"{mnemonic} {folded}"
     # The sign goes with the number: ``[ebp - 8]`` and ``[ebp + 0x10]`` share a shape.
     folded = _MEM_SIZE_RE.sub("MEM_SIZE", _NUMBER_RE.sub("IMM", folded))
     return l0, l1, f"{mnemonic} {folded}", mnemonic
+
+
+def _graded_keys(
+    target: Sequence[Any], candidate: Sequence[Any], register_re: re.Pattern[str]
+) -> tuple[list[tuple[str, str, str, str]], list[tuple[str, str, str, str]]]:
+    """Share normalized levels within a comparison, with bounded storage."""
+    memo: dict[str, tuple[str, str, str, str]] = {}
+
+    def keys_for(insn: Any) -> tuple[str, str, str, str]:
+        text = normalize_instruction(insn)
+        if (keys := memo.get(text)) is None:
+            keys = _levels(text, register_re)
+            if len(memo) < 4096:
+                memo[text] = keys
+        return keys
+
+    return [keys_for(insn) for insn in target], [keys_for(insn) for insn in candidate]
 
 
 def _insn_va(insn: Any) -> int:
@@ -534,8 +550,7 @@ def grade_instructions(
     two empty streams give 0.0.
     """
     register_re = _X86_REGISTER_RE if x86 else _GENERIC_REGISTER_RE
-    t_keys = [_levels(i, register_re) for i in target_insns]
-    c_keys = [_levels(i, register_re) for i in candidate_insns]
+    t_keys, c_keys = _graded_keys(target_insns, candidate_insns, register_re)
     pairs = _hierarchical_pairs(t_keys, c_keys)
     t_total = sum(int(i.size) for i in target_insns)
     c_total = sum(int(i.size) for i in candidate_insns)
@@ -543,39 +558,42 @@ def grade_instructions(
     unresolved_offsets = set(unresolved)
     resolved_operands = conflicts = unresolved_operands = 0
     weighted = 0
-    for ti, ci, _ in pairs:
-        # The deepest equal level: an LCS of a later level can pair two
-        # instructions that are also equal at an earlier one.
-        level = next(k for k in range(len(_QUARTERS)) if t_keys[ti][k] == c_keys[ci][k])
+    for ti, ci, level in pairs:
+        # A later LCS may pair instructions that also agree at an earlier level.
+        for earlier in range(level):
+            if t_keys[ti][earlier] == c_keys[ci][earlier]:
+                level = earlier
+                break
         t_insn = target_insns[ti]
         c_insn = candidate_insns[ci]
         t_size = int(t_insn.size)
         c_size = int(c_insn.size)
-        c_off = _insn_va(c_insn) - section_va
-        t_off = _insn_va(t_insn) - section_va
         conflict = False
-        for off in range(c_off, c_off + c_size - 3):
-            if off in unresolved_offsets:
-                unresolved_operands += 1
-                continue
-            ref = referents.get(off) if referents else None
-            if ref is None:
-                continue
-            kind, va = ref
-            native = (
-                _native_referent(
-                    kind, target, t_off + off - c_off, section_va + t_off + off - c_off
+        if referents or unresolved_offsets:
+            c_off = _insn_va(c_insn) - section_va
+            t_off = _insn_va(t_insn) - section_va
+            for off in range(c_off, c_off + c_size - 3):
+                if off in unresolved_offsets:
+                    unresolved_operands += 1
+                    continue
+                ref = referents.get(off) if referents else None
+                if ref is None:
+                    continue
+                kind, va = ref
+                native = (
+                    _native_referent(
+                        kind, target, t_off + off - c_off, section_va + t_off + off - c_off
+                    )
+                    if t_size == c_size
+                    else None
                 )
-                if t_size == c_size
-                else None
-            )
-            if native is None:
-                unresolved_operands += 1
-            elif native == va:
-                resolved_operands += 1
-            else:
-                conflicts += 1
-                conflict = True
+                if native is None:
+                    unresolved_operands += 1
+                elif native == va:
+                    resolved_operands += 1
+                else:
+                    conflicts += 1
+                    conflict = True
         if conflict:
             continue
         levels[level] += 1

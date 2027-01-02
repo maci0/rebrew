@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Graded alignment reuses repeated instruction keys and skips address lookups when there is no relocation evidence.
 - **Performance:** Scalar UTF-16 scanning decodes directly from the matched byte span.
 - **Performance:** NumPy string scanning finds run boundaries in one pass per lane and skips UTF-16 scans in sections without zero bytes.
 - **Performance:** Pascal string scanning skips suffixes too short to contain another prefixed string.
