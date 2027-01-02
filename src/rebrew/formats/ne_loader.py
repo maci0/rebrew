@@ -39,6 +39,7 @@ lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo, read_binar
 logger = logging.getLogger(__name__)
 _NE_PROLOG_RE = re.compile(rb"(?=\x55|\xc8..\x00)", re.DOTALL)
 _DEEP_PROLOG_RE = re.compile(rb"\x55\x8b\xec|\xc8")
+_PRINTABLE_ASCII = re.compile(rb"[\x20-\x7e]*")
 _UNPACK_U16 = struct.Struct("<H").unpack_from
 
 NE_MAGIC = b"NE"
@@ -665,17 +666,19 @@ def parse_imports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeImpor
         # detail below is already best-effort, so degrade to no module names.
         modules = []
 
-    # The named-import region must be within the imported names table.
-    def _name_ok(off: int) -> bool:
+    def _import_name(off: int) -> str:
         pos = impnames + off
-        if not (impnames <= pos < impnames_end):
-            return False
-        ln = data[pos]
-        return (
-            1 <= ln <= 40
-            and pos + 1 + ln <= impnames_end
-            and all(0x20 <= c < 0x7F for c in data[pos + 1 : pos + 1 + ln])
-        )
+        if not impnames <= pos < impnames_end:
+            raise ValueError("by-name offset outside names table")
+        length = data[pos]
+        start = pos + 1
+        end = start + length
+        if not 1 <= length <= 40 or end > impnames_end or end > len(data):
+            raise ValueError("by-name offset outside names table")
+        raw = data[start:end]
+        if _PRINTABLE_ASCII.fullmatch(raw) is None:
+            raise ValueError("non-printable import name")
+        return raw.decode("ascii")
 
     try:
         # Import table starts right after the entry table.
@@ -695,10 +698,7 @@ def parse_imports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeImpor
                 v = u16(data, pos)
                 pos += 2
                 if v & 0x8000:
-                    if not _name_ok(v & 0x7FFF):
-                        raise ValueError("by-name offset outside names table")
-                    nm, _ = _pascal_string(data, impnames + (v & 0x7FFF))
-                    mod.imports.append(NeImport(name=nm))
+                    mod.imports.append(NeImport(name=_import_name(v & 0x7FFF)))
                 else:
                     mod.imports.append(NeImport(ordinal=v))
     except struct.error, IndexError, ValueError:
