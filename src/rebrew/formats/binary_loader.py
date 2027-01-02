@@ -63,13 +63,21 @@ if TYPE_CHECKING:
 #: Makes the one-shot LIEF log-level change in ``__getattr__`` single-threaded.
 _LIEF_LOGGING_LOCK = threading.Lock()
 
+
+class _CapstoneHandleCache(threading.local):
+    """Initialize the handle table on first access in each thread."""
+
+    def __init__(self) -> None:
+        self.cache: dict[tuple[int, int, bool, bool], Any] = {}
+
+
 # Capstone ``Cs`` objects wrap a libcapstone handle mutated by every
 # ``disasm`` call, so they are not thread-safe. The per-thread cache avoids
 # repeated constructions (each ``cs_open`` handle is closed only by GC) in
 # long-lived worker pools. It is the single table behind
 # :func:`capstone_handle`, shared by the binary, scoring and format layers.
 # Bounded oldest-first; an evicted handle is rebuilt on demand.
-_extent_disassemblers = threading.local()
+_extent_disassemblers = _CapstoneHandleCache()
 _CAPSTONE_HANDLE_MAX = 16
 
 #: Longest x86 instruction encoding; a chunk ending inside that tail owes the
@@ -1411,10 +1419,7 @@ def capstone_handle(
     delegates), so a thread constructs each distinct handle once.
     """
 
-    cache = getattr(_extent_disassemblers, "cache", None)
-    if cache is None:
-        cache = {}
-        _extent_disassemblers.cache = cache
+    cache = _extent_disassemblers.cache
     key = (cs_arch, cs_mode, detail, skipdata)
     md = cache.get(key)
     if md is None:
