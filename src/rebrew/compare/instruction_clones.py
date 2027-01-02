@@ -232,6 +232,16 @@ _IMM8_SIGNED_STR: tuple[str, ...] = tuple(
     _fmt_cs_signed_imm8(b - 256 if b >= 0x80 else b) for b in range(256)
 )
 
+# Signed displacement indexed by the encoded byte.
+_REL8 = (*range(128), *range(-128, 0))
+
+
+@lru_cache(maxsize=1)
+def _jcc_text() -> tuple[tuple[str, str], ...]:
+    """Return display prefixes and normalized keys for conditional branches."""
+    return tuple((f"{mnem} ", f"{mnem} IMM") for mnem in X86_32_JCC_MNEMS)
+
+
 #: Unsigned byte -> (suffix_txt, suffix_key) for ``[reg + disp8]`` / ``[reg - disp8]``.
 _DISP8_MEM_SUFFIX: tuple[tuple[str, str], ...] = tuple(
     ("", "")
@@ -271,7 +281,8 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
     one_byte = _ONE_BYTE_INSN
     imm8_str = _IMM8_SIGNED_STR
     disp8_suffix = _DISP8_MEM_SUFFIX
-    jcc_mnems = X86_32_JCC_MNEMS
+    rel8 = _REL8
+    jcc_text = _jcc_text()
     grp1_mnems = X86_32_GRP1_MNEMS
     modrm_ops = _MODRM_REG_RM_OPS
     modrm_register_text = _MODRM_REGISTER_TEXT
@@ -565,20 +576,14 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
         # Short branches (jcc rel8, jmp rel8)
         if pos + 2 <= code_len:
             if 0x70 <= op0 <= 0x7F:
-                rel = code[pos + 1]
-                if rel >= 0x80:
-                    rel -= 256
-                target = (cur_va + 2 + rel) & 0xFFFFFFFF
+                target = (cur_va + 2 + rel8[code[pos + 1]]) & 0xFFFFFFFF
                 t_str = str(target) if target < 10 else f"0x{target:x}"
-                jm = jcc_mnems[op0 - 0x70]
-                append(insn_cls(cur_va, 2, f"{jm} {t_str}", f"{jm} IMM"))
+                prefix, key = jcc_text[op0 - 0x70]
+                append(insn_cls(cur_va, 2, prefix + t_str, key))
                 pos += 2
                 continue
             if op0 == 0xEB:
-                rel = code[pos + 1]
-                if rel >= 0x80:
-                    rel -= 256
-                target = (cur_va + 2 + rel) & 0xFFFFFFFF
+                target = (cur_va + 2 + rel8[code[pos + 1]]) & 0xFFFFFFFF
                 t_str = str(target) if target < 10 else f"0x{target:x}"
                 append(insn_cls(cur_va, 2, f"jmp {t_str}", "jmp IMM"))
                 pos += 2
@@ -589,8 +594,8 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
             rel32 = unpack_i32(code, pos + 1)[0]
             target = (cur_va + 5 + rel32) & 0xFFFFFFFF
             t_str = str(target) if target < 10 else f"0x{target:x}"
-            mnem = "call" if op0 == 0xE8 else "jmp"
-            append(insn_cls(cur_va, 5, f"{mnem} {t_str}", f"{mnem} IMM"))
+            prefix, key = ("call ", "call IMM") if op0 == 0xE8 else ("jmp ", "jmp IMM")
+            append(insn_cls(cur_va, 5, prefix + t_str, key))
             pos += 5
             continue
 
@@ -601,8 +606,8 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
                 rel32 = unpack_i32(code, pos + 2)[0]
                 target = (cur_va + 6 + rel32) & 0xFFFFFFFF
                 t_str = str(target) if target < 10 else f"0x{target:x}"
-                jm = jcc_mnems[op1 - 0x80]
-                append(insn_cls(cur_va, 6, f"{jm} {t_str}", f"{jm} IMM"))
+                prefix, key = jcc_text[op1 - 0x80]
+                append(insn_cls(cur_va, 6, prefix + t_str, key))
                 pos += 6
                 continue
 
