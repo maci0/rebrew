@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import struct
 lazy from contextlib import suppress
+lazy from functools import partial
 lazy from pathlib import Path, PureWindowsPath
 lazy from typing import Any
 
@@ -205,11 +206,10 @@ def inspect_archive(
     LIEF.
     """
     rows = []
-    members = parse_archive(str(path), allow_omf=True)
+    member_filter = partial(_member_selected, wanted=wanted) if wanted else None
+    members = parse_archive(str(path), allow_omf=True, member_filter=member_filter)
     try:
         for member, body in members:
-            if wanted and not _member_selected(member, wanted):
-                continue
             if body[:4] == _IMPORT_SIGNATURE:
                 rows.append(inspect_import(member, body))
             elif body[:1] in {b"\x80", b"\x82"}:

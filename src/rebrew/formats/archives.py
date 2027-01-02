@@ -4,7 +4,7 @@ from __future__ import annotations
 
 lazy import mmap
 lazy import os
-lazy from collections.abc import Generator, Iterator
+lazy from collections.abc import Callable, Generator, Iterator
 lazy from pathlib import Path
 
 lazy from rebrew.formats.binary_loader import decode_binary_name
@@ -96,7 +96,9 @@ def _resolve_member_name(
         return decode_binary_name(long_bytes)
 
 
-def _omf_archive_members(data: bytes | mmap.mmap, path: str) -> Iterator[tuple[str, bytes]]:
+def _omf_archive_members(
+    data: bytes | mmap.mmap, path: str, member_filter: Callable[[str], bool] | None
+) -> Iterator[tuple[str, bytes]]:
     """Walk page-aligned modules up to LIBEND (TIS OMF, Appendix 2)."""
     page = int.from_bytes(data[1:3], "little") + 3
     if not (16 <= page <= 32768 and page & (page - 1) == 0 and page <= len(data)):
@@ -127,7 +129,8 @@ def _omf_archive_members(data: bytes | mmap.mmap, path: str) -> Iterator[tuple[s
                     break
                 name = decode_binary_name(data[pos + 4 : end - 1])
             elif kind in {0x8A, 0x8B}:
-                yield name, data[start:end]
+                if member_filter is None or member_filter(name):
+                    yield name, data[start:end]
                 pos = (end + page - 1) & -page
                 module_end = True
                 break
@@ -137,7 +140,9 @@ def _omf_archive_members(data: bytes | mmap.mmap, path: str) -> Iterator[tuple[s
     raise ValueError(f"{path}: missing OMF library end record")
 
 
-def parse_archive(lib_path: str, *, allow_omf: bool = False) -> Generator[tuple[str, bytes]]:
+def parse_archive(
+    lib_path: str, *, allow_omf: bool = False, member_filter: Callable[[str], bool] | None = None
+) -> Generator[tuple[str, bytes]]:
     """Parse an ar archive (.lib / .a) and yield (member_name, obj_data).
 
     The ``!<arch>`` layout is shared by MSVC COFF .lib files and GNU/IDO
@@ -146,6 +151,7 @@ def parse_archive(lib_path: str, *, allow_omf: bool = False) -> Generator[tuple[
     skipped. COFF NUL-terminated and GNU ``/\n``-terminated long names are
     resolved before yielding their object bodies.  A malformed header, size,
     long-name reference or truncated member raises :class:`ValueError`.
+    A member filter selects names before their verified payload spans are copied.
 
     The file is memory-mapped rather than ``read_bytes``'d: a multi-hundred-MB
     ``.lib`` stays in the page cache instead of a second contiguous Python
@@ -162,11 +168,17 @@ def parse_archive(lib_path: str, *, allow_omf: bool = False) -> Generator[tuple[
             # mmap refuses a zero-length mapping; an empty file is not ``!<arch>``.
             raise ValueError(f"{lib_path} is not a valid archive")
         with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
-            yield from parse_archive_bytes(mapped, lib_path, allow_omf=allow_omf)
+            yield from parse_archive_bytes(
+                mapped, lib_path, allow_omf=allow_omf, member_filter=member_filter
+            )
 
 
 def parse_archive_bytes(
-    data: bytes | mmap.mmap, lib_path: str, *, allow_omf: bool = False
+    data: bytes | mmap.mmap,
+    lib_path: str,
+    *,
+    allow_omf: bool = False,
+    member_filter: Callable[[str], bool] | None = None,
 ) -> Iterator[tuple[str, bytes]]:
     """Read members from the same archive bytes a caller can fingerprint."""
 
@@ -175,7 +187,7 @@ def parse_archive_bytes(
             raise ValueError(
                 f"{lib_path}: OMF library unsupported here. Try rebrew library inspect."
             )
-        yield from _omf_archive_members(data, lib_path)
+        yield from _omf_archive_members(data, lib_path, member_filter)
         return
 
     # Slice compare: ``mmap.mmap`` has no ``startswith``.
@@ -237,7 +249,8 @@ def parse_archive_bytes(
                 name = name_bytes.decode()
             except UnicodeDecodeError:
                 name = decode_binary_name(name_field).rstrip("/")
-            yield name, data[member_start:member_end]
+            if member_filter is None or member_filter(name):
+                yield name, data[member_start:member_end]
             continue
 
         if name_field == b"//":
@@ -332,7 +345,8 @@ def parse_archive_bytes(
                     name = long_bytes.decode("ascii")
                 except UnicodeDecodeError:
                     name = decode_binary_name(long_bytes)
-            yield name, data[member_start:member_end]
+            if member_filter is None or member_filter(name):
+                yield name, data[member_start:member_end]
             continue
 
         resolved = _resolve_member_name(
@@ -340,7 +354,8 @@ def parse_archive_bytes(
         )
         if resolved is None:
             continue
-        yield resolved, data[member_start:member_end]
+        if member_filter is None or member_filter(resolved):
+            yield resolved, data[member_start:member_end]
 
 
 def stock_lib_cache(root: Path, name: str, profile: str) -> Path:

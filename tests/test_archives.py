@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any, override
 lazy from pathlib import Path
 
 import pytest
@@ -62,6 +63,25 @@ class TestParseArchiveBytes:
             ("a.obj", b"aaaa"),
             ("long_object_name.obj", b"bbbb"),
         ]
+
+    def test_filter_checks_names_without_copying_unselected_bodies(self) -> None:
+        class ArchiveWithUnselectedPayload(bytes):
+            @override
+            def __getitem__(self, key: Any) -> Any:
+                assert key != slice(68, 72)
+                return super().__getitem__(key)
+
+        data = ArchiveWithUnselectedPayload(
+            b"!<arch>\n" + _member(b"skip.o/", b"skip") + _member(b"keep.o/", b"keep")
+        )
+        assert list(
+            parse_archive_bytes(data, "fixture.a", member_filter={"keep.o"}.__contains__)
+        ) == [("keep.o", b"keep")]
+
+    def test_filter_still_checks_unselected_member_bounds(self) -> None:
+        data = b"!<arch>\n" + _member(b"skip.o/", b"short", size=b"20")
+        with pytest.raises(ValueError, match="truncated archive member"):
+            list(parse_archive_bytes(data, "fixture.a", member_filter=lambda _name: False))
 
     def test_odd_final_member_pad_is_not_a_header(self) -> None:
         data = b"!<arch>\n" + _member(b"a.obj/", b"abc")
@@ -140,6 +160,8 @@ class TestOmfArchive:
                 "imports": [{"symbol": "_imp", "dll": "x.dll", "import_name": None, "ordinal": 19}],
             }
         ]
+        assert inspect_archive(path, wanted={"missing"}) == []
+        assert inspect_archive(path, wanted={"demo1"}) == inspect_archive(path)
         assert index_library(path)["_demo"] == [
             ("borland.lib:demo1", code, {1, 2, 3, 4, 6, 7, 8, 9})
         ]
