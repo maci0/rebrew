@@ -41,6 +41,7 @@ _NE_PROLOG_RE = re.compile(rb"(?=\x55|\xc8..\x00)", re.DOTALL)
 _DEEP_PROLOG_RE = re.compile(rb"\x55\x8b\xec|\xc8")
 _PRINTABLE_ASCII = re.compile(rb"[\x20-\x7e]*")
 _UNPACK_U16 = struct.Struct("<H").unpack_from
+_SEGMENT_RECORD = struct.Struct("<HHHH")
 
 NE_MAGIC = b"NE"
 
@@ -583,15 +584,18 @@ def parse_segments(data: bytes, ne_offset: int, header: NeHeader) -> list[NeSegm
             f"corrupt NE segment table: count {header.segment_count} exceeds "
             f"{max_by_bytes} entries remaining in file"
         )
-    seg_unpack = struct.Struct("<HHHH").unpack_from
     segments: list[NeSegment] = []
     try:
-        for i in range(header.segment_count):
-            off = table_start + i * 8
-            sector_off, length, flags, min_alloc = seg_unpack(data, off)
+        count = header.segment_count
+        if table_start >= 0 and count > 0:
+            table_end = table_start + count * 8
+            records = _SEGMENT_RECORD.iter_unpack(memoryview(data)[table_start:table_end])
+        else:
+            records = (_SEGMENT_RECORD.unpack_from(data, table_start + i * 8) for i in range(count))
+        for index, (sector_off, length, flags, min_alloc) in enumerate(records, start=1):
             segments.append(
                 NeSegment(
-                    index=i + 1,
+                    index=index,
                     file_offset=sector_off * sector,
                     length=(length or 0x10000) if sector_off else 0,
                     flags=flags,
