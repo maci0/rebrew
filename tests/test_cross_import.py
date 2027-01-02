@@ -3080,6 +3080,24 @@ class TestImportSize:
     ) -> None:
         assert ci_matching._count_ratio(a, b) == expected
 
+    def test_stock_ranking_reuses_blank_results_across_whole_blocks(self) -> None:
+        from rebrew.compare.similar import similarity_scores
+
+        blank: dict[str, Any] = {"histogram": {}, "calls": 0, "branches": 0, "size": 0}
+        live = {**blank, "histogram": {"mov": 2}, "size": 80}
+        donors = {50: live, 20: {**live, "histogram": {"ret": 1}}, 70: blank}
+        destinations = {i: live if i in (0, 513) else blank for i in range(520)}
+        rows = list(
+            ci_matching.rank_source_candidates(
+                destinations, donors, 0.0, 2.0, similarity_scores_fn=similarity_scores
+            )
+        )
+        assert [va for va, _, _ in rows] == list(destinations)
+        assert rows[0][1][0] == rows[513][1][0] == (100.0, 50)
+        assert rows[256] == (256, [(0.0, 70), (0.0, 50)], "ambiguous")
+        rows[256][1].clear()
+        assert rows[257] == (257, [(0.0, 70), (0.0, 50)], "ambiguous")
+
     def test_score_gap_exact_boundary(self) -> None:
         # 9.99983 - 4.99983 is 4.999999999999999 in float, so ``>= 5.0``
         # flipped matched to ambiguous; the decimal gap stays exact.

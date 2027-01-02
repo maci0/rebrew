@@ -8,6 +8,8 @@ import threading
 from decimal import Decimal
 lazy import hashlib
 lazy from collections.abc import Callable, Iterable, Iterator, MutableMapping
+lazy from heapq import nlargest
+lazy from itertools import repeat
 lazy from typing import Any
 
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, is_function_opener
@@ -342,32 +344,38 @@ def _rank_stock_similarity_scores(
     isfinite = math.isfinite
     snap_threshold = 60.0 * (1.0 - _COSINE_ONE_EPS)
 
+    ranked_empty: list[tuple[float, int]] | None = None
+    empty_verdict = "no-match"
     for start in range(0, len(dest_items), 256):
         chunk = dest_items[start : start + 256]
-        ha = _encode_unit_histograms([d_sig for _va, d_sig in chunk], vmap, dim)
-        if ha.size:
-            ha *= 60.0
-        cos_block = ha @ hb_t
-        cos_block[cos_block > snap_threshold] = 60.0
-        cos_block *= 1_000_000.0
-        np.floor(cos_block, out=cos_block)
-        cos_block /= 1_000_000.0
+        rows = [(d_va, d_sig, _size_or_zero(d_sig.get("size"))) for d_va, d_sig in chunk]
+        cos_rows: Iterable[Any]
+        # Preserve the matrix shape for mixed blocks so cosine rounding stays identical.
+        if any(d_size or d_sig.get("histogram") for _, d_sig, d_size in rows):
+            ha = _encode_unit_histograms([d_sig for _va, d_sig in chunk], vmap, dim)
+            if ha.size:
+                ha *= 60.0
+            cos_block = ha @ hb_t
+            cos_block[cos_block > snap_threshold] = 60.0
+            cos_block *= 1_000_000.0
+            np.floor(cos_block, out=cos_block)
+            cos_block /= 1_000_000.0
+            cos_rows = cos_block
+        else:
+            cos_rows = repeat(None, len(rows))
 
-        for (d_va, d_sig), cos_row in zip(chunk, cos_block, strict=True):
-            d_size = _size_or_zero(d_sig.get("size"))
+        for (d_va, d_sig, d_size), cos_row in zip(rows, cos_rows, strict=True):
             if d_size == 0 and not d_sig.get("histogram"):
-                ranked_empty: list[tuple[float, int]] = [
-                    (0.0, va) for va in sorted(src_vas, reverse=True)[:2]
-                ]
-                verdict = "no-match"
-                if ranked_empty and gate_usable and ranked_empty[0][0] >= min_score:
-                    second = ranked_empty[1][0] if len(ranked_empty) > 1 else -1.0
-                    verdict = (
-                        "matched"
-                        if score_gap_at_least(ranked_empty[0][0], second, min_gap)
-                        else "ambiguous"
-                    )
-                yield d_va, ranked_empty, verdict
+                if ranked_empty is None:
+                    ranked_empty = [(0.0, va) for va in nlargest(2, src_vas)]
+                    if ranked_empty and gate_usable and ranked_empty[0][0] >= min_score:
+                        second = ranked_empty[1][0] if len(ranked_empty) > 1 else -1.0
+                        empty_verdict = (
+                            "matched"
+                            if score_gap_at_least(ranked_empty[0][0], second, min_gap)
+                            else "ambiguous"
+                        )
+                yield d_va, ranked_empty.copy(), empty_verdict
                 continue
             d_calls = d_sig["calls"]
             d_branches = d_sig["branches"]

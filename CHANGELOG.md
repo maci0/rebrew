@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Cross-target ranking reuses results for blank signatures and skips cosine matrices for blank destination blocks.
 - **Performance:** Cross-target matching checks count boundaries directly when scoring integer ratios.
 - **Performance:** Dependency graph summaries reuse callee counts and limit sorting to the displayed rankings.
 - **Performance:** One-hop dependency views find neighbours without building an adjacency index for the entire graph.
