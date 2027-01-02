@@ -500,7 +500,8 @@ class _OperandCarrier(Protocol):
 
 
 @lru_cache(maxsize=2048)
-def _normalize_op_str(op_str: str) -> str:
+def normalize_operand_registers(op_str: str) -> str:
+    """Replace register names in an operand string with a common token."""
     return _REGISTER_RE.sub("R", op_str)
 
 
@@ -509,13 +510,10 @@ def normalized_operands(insn: _OperandCarrier) -> str:
 
     ``mov eax, ebx`` vs ``mov ecx, edx`` both have normalized operands ``R, R``.
 
-    Takes anything with an ``op_str`` (not just ``Insn``) because the codegen
-    comparison surfaces share it: ``instruction_clones`` wraps a bare operand
-    string in a namespace and masks immediates on top, and any future
-    instruction-level matcher should normalise registers the same way rather
-    than growing a second rule.
+    Accepts any object with an ``op_str`` attribute. Call
+    :func:`normalize_operand_registers` when the operand text is already available.
     """
-    return _normalize_op_str(insn.op_str)
+    return normalize_operand_registers(insn.op_str)
 
 
 #: Direct calls whose target operand is an immediate address.  x86 uses

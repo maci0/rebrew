@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Instruction comparison passes operand text directly to the shared register normalizer.
 - **Performance:** Normalize standalone hexadecimal operands with one pattern match.
 - **Performance:** Duplicate-instruction clustering collects keys directly for each grouping string.
 - **Performance:** Containment checks compare instruction slices directly when stream lengths differ by at most eight instructions.

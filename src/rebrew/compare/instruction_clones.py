@@ -28,7 +28,7 @@ MinHash inside rebrew would be a second answer to that question.
 Normalization
 -------------
 Keys are built from the diff path's register stripping
-(:func:`rebrew.binary.analysis.normalized_operands`) plus immediate masking, so two
+(:func:`rebrew.binary.analysis.normalize_operand_registers`) plus immediate masking, so two
 thunks that differ only in the address they jump to land in one cluster.
 
 resembl's ``string_normalize``/``code_tokenize`` normalize too, but they are
@@ -59,7 +59,6 @@ lazy import difflib
 lazy import hashlib
 lazy import heapq
 lazy import os
-lazy from types import SimpleNamespace
 lazy from typing import Any
 
 from rebrew.binary.analysis import (
@@ -67,9 +66,10 @@ from rebrew.binary.analysis import (
     DEFAULT_CS_MODE,
     capstone_handle,
     cs_iter_state,
-    normalized_operands,
+    normalize_operand_registers,
     resolve_capstone,
 )
+lazy from rebrew.binary.analysis import normalized_operands as normalized_operands
 lazy from rebrew.formats.binary_loader import X86_MAX_INSN_BYTES
 lazy from rebrew.matcher.scoring import X86_32_GRP1_MNEMS, X86_32_JCC_MNEMS
 lazy from rebrew.utils import try_parse_int
@@ -229,7 +229,7 @@ def normalize_operands(op_str: str) -> str:
     # imm forms. Keep this ahead of the register stripper.
     if _SOLE_HEX_RE.fullmatch(op_str):
         return "IMM"
-    return _IMMEDIATE_RE.sub("IMM", normalized_operands(SimpleNamespace(op_str=op_str)))
+    return _IMMEDIATE_RE.sub("IMM", normalize_operand_registers(op_str))
 
 
 def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[NormalizedInsn]:
