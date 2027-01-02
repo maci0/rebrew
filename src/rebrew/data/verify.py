@@ -349,6 +349,9 @@ def section_symbol_bytes(
     is_bytes_data = type(info_data) is bytes
     by_va: dict[int, bytes] = {}
     sizes: dict[int, int] = {}
+    zero_by_size: dict[int, bytes] = {}
+    # Replaced alias extents may outlive their result entries in this cache.
+    zero_cache_budget = 1 << 20
     sizes_get = sizes.get
     for (module, va), val in data_rows.items():
         declared = str(val.get("section") or "")
@@ -383,7 +386,13 @@ def section_symbol_bytes(
         if offset >= sec.raw_size:
             if zero_fill is not None:
                 zero_fill.add(va)
-            by_va[va] = b"\x00" * size
+            zeros = zero_by_size.get(size)
+            if zeros is None:
+                zeros = b"\x00" * size
+                if size <= zero_cache_budget:
+                    zero_by_size[size] = zeros
+                    zero_cache_budget -= size
+            by_va[va] = zeros
             sizes[va] = size
             continue
         if offset + size > sec.raw_size:

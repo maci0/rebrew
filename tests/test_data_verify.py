@@ -466,28 +466,29 @@ class TestSectionSymbolBytesBounds:
                 metadata_path=self._meta(tmp_path, 0x18), binary_path=tmp_path / "x.dll"
             )
 
-    def test_bss_tail_symbol_skipped_without_bytes(
-        self,
-        tmp_path: Path,
-        monkeypatch,
+    def test_bss_tail_reuses_equal_zero_spans(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import pytest
-
-        pytest.importorskip("lief")
         from rebrew.data.verify import section_symbol_bytes
 
-        # Inside the mapped extent but past raw_size: the loader supplies
-        # zeros, and that is what the compare sees.
         self._fake_info(monkeypatch, size=0x20, raw_size=0x10, data=bytes(range(0x10)))
+        meta = tmp_path / "rebrew-data.toml"
+        write_store_fixture(
+            meta,
+            "format = 2\n"
+            '["SERVER.0x1010"]\nname = "g_first"\nsize = 4\nsection = ".data"\n'
+            '["SERVER.0x1018"]\nname = "g_second"\nsize = 4\nsection = ".data"\n',
+            encoding="utf-8",
+        )
         zero_fill: set[int] = set()
         by_va, sizes = section_symbol_bytes(
-            metadata_path=self._meta(tmp_path, 4, va=0x1010),
-            binary_path=tmp_path / "x.dll",
-            zero_fill=zero_fill,
+            metadata_path=meta, binary_path=tmp_path / "x.dll", zero_fill=zero_fill
         )
-        assert by_va[0x1010] == b"\x00\x00\x00\x00"
-        assert sizes[0x1010] == 4
-        assert zero_fill == {0x1010}
+
+        assert by_va == {0x1010: bytes(4), 0x1018: bytes(4)}
+        assert by_va[0x1010] is by_va[0x1018]
+        assert sizes == {0x1010: 4, 0x1018: 4}
+        assert zero_fill == {0x1010, 0x1018}
 
     def test_bss_symbol_past_short_virtual_size_is_skipped(
         self,

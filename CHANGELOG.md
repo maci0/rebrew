@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Data section extraction reuses immutable zero-filled buffers for repeated symbol sizes.
 - **Performance:** Data verification reads typed metadata rows directly for byte extraction and comparison.
 - **Performance:** Data verification searches for the first mismatch using direct byte-prefix comparisons.
 - **Performance:** Data verification reuses the reference digest after confirming that the built span contains identical bytes.
