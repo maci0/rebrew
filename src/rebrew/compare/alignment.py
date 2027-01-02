@@ -462,20 +462,19 @@ def _levels(l0: str, register_re: re.Pattern[str]) -> tuple[str, str, str, str]:
 
 
 def _graded_keys(
-    target: Sequence[Any], candidate: Sequence[Any], register_re: re.Pattern[str]
+    target: Sequence[str], candidate: Sequence[str], register_re: re.Pattern[str]
 ) -> tuple[list[tuple[str, str, str, str]], list[tuple[str, str, str, str]]]:
     """Share normalized levels within a comparison, with bounded storage."""
     memo: dict[str, tuple[str, str, str, str]] = {}
 
-    def keys_for(insn: Any) -> tuple[str, str, str, str]:
-        text = normalize_instruction(insn)
+    def keys_for(text: str) -> tuple[str, str, str, str]:
         if (keys := memo.get(text)) is None:
             keys = _levels(text, register_re)
             if len(memo) < 4096:
                 memo[text] = keys
         return keys
 
-    return [keys_for(insn) for insn in target], [keys_for(insn) for insn in candidate]
+    return [keys_for(text) for text in target], [keys_for(text) for text in candidate]
 
 
 def _insn_va(insn: Any) -> int:
@@ -550,12 +549,23 @@ def grade_instructions(
     two empty streams give 0.0.
     """
     register_re = _X86_REGISTER_RE if x86 else _GENERIC_REGISTER_RE
-    t_keys, c_keys = _graded_keys(target_insns, candidate_insns, register_re)
-    pairs = _hierarchical_pairs(t_keys, c_keys)
+    target_text = [normalize_instruction(insn) for insn in target_insns]
+    candidate_text = [normalize_instruction(insn) for insn in candidate_insns]
     t_total = sum(int(i.size) for i in target_insns)
     c_total = sum(int(i.size) for i in candidate_insns)
-    levels = [0, 0, 0, 0]
     unresolved_offsets = set(unresolved)
+    if not referents and not unresolved_offsets and target_text == candidate_text:
+        return {
+            "graded_similarity": 100.0 if t_total + c_total else 0.0,
+            "level_pairs": [len(target_text), 0, 0, 0],
+            "symbol_conflicts": 0,
+            "resolved_operands": 0,
+            "unresolved_operands": 0,
+        }
+
+    t_keys, c_keys = _graded_keys(target_text, candidate_text, register_re)
+    pairs = _hierarchical_pairs(t_keys, c_keys)
+    levels = [0, 0, 0, 0]
     resolved_operands = conflicts = unresolved_operands = 0
     weighted = 0
     for ti, ci, level in pairs:
