@@ -41,8 +41,12 @@ def relocation_spans(info: BinaryInfo) -> list[tuple[int, int]]:
         offset = address - cached_va
         if offset < min_offset or offset + width > max_end_offset:
             raise ValueError("relocation extends outside file-backed image bytes")
-    # PE sites are already unique by address.
-    return sorted(spans) if is_pe else sorted(set(spans))
+    if is_pe:
+        # PE sites are already unique by address.
+        spans.sort()
+        return spans
+    # Preserve ordered runs in the ELF table so the sort can reuse them.
+    return sorted(dict.fromkeys(spans))
 
 
 def spans_in_range(
