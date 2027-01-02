@@ -656,6 +656,27 @@ class TestMatchBytesRelocGuard:
         assert _enough_fixed_bytes(8, 16, 0.5) is True
         assert _enough_fixed_bytes(7, 16, 0.5) is False
 
+    def test_matchers_apply_exact_fixed_byte_threshold(self) -> None:
+        from rebrew.library.match import match_bytes, match_complete_body
+
+        data = b"\x55" * 100
+        index = {
+            "at_cut": [("a", data, set(range(15)))],
+            "below_cut": [("b", data, set(range(16)))],
+            "fully_masked": [("c", data, set(range(100)))],
+        }
+        for match in (match_bytes, match_complete_body):
+            assert match(index, data, min_fixed_fraction=0.85) == [("at_cut", "a")]
+        assert match_bytes(index, data, min_fixed_fraction=0.0) == [
+            ("at_cut", "a"),
+            ("below_cut", "b"),
+            ("fully_masked", "c"),
+        ]
+        assert match_complete_body(index, data, min_fixed_fraction=0.0) == [
+            ("at_cut", "a"),
+            ("below_cut", "b"),
+        ]
+
     def test_concurrent_probes_over_distinct_indexes_stay_separate(self) -> None:
         """Request threads probing different indexes must never receive a
         peer's buckets: the one-slot memo is shared mutable state, so its

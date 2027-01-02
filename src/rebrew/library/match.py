@@ -201,6 +201,15 @@ def _meets_cut(fixed_count: int, total: int, cut: tuple[int, int] | None) -> boo
     return fixed_count * denominator >= numerator * total
 
 
+def _minimum_fixed_count(total: int, fraction: float) -> int:
+    """Return the exact fixed-byte threshold for a single comparison length."""
+    cut = _ratio_cut(fraction)
+    if total <= 0 or cut is None:
+        return total + 1
+    numerator, denominator = cut
+    return (numerator * total + denominator - 1) // denominator
+
+
 _FO_OUTPUT_RE = re.compile(r'[/\\]Fo(?::\s*)?(?:"([^"]+)"|([^\s"]+))')
 
 _EPILOG = (
@@ -552,7 +561,7 @@ def match_bytes(
         return matches
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
-    cut = _ratio_cut(min_fixed_fraction)
+    minimum_fixed = _minimum_fixed_count(n_data, min_fixed_fraction)
     for (
         _seq,
         sym,
@@ -582,7 +591,7 @@ def match_bytes(
                 if data[s0:e0_c] != body[s0:e0_c]:
                     continue
         masked = in_body_masked if max_reloc < n_data else sum(1 for i in relocs if 0 <= i < n_data)
-        if not _meets_cut(n_data - masked, n_data, cut):
+        if n_data - masked < minimum_fixed:
             continue
         if _equal_under_tail_intervals(data, body, intervals, n_data):
             _record_match(matches, seen, (sym, obj_name))
@@ -604,7 +613,7 @@ def match_complete_body(
     seen: set[tuple[str, str]] = set()
     d0 = data[0] if n_data >= 1 else -1
     d1 = data[1] if n_data >= 2 else -1
-    cut = _ratio_cut(min_fixed_fraction)
+    minimum_fixed = max(1, _minimum_fixed_count(n_data, min_fixed_fraction))
     for (
         _seq,
         sym,
@@ -635,7 +644,7 @@ def match_complete_body(
         # At least one fixed byte even at min_fixed_fraction=0.0: a fully
         # masked body would match any extent.
         fixed = n_data - in_body_masked
-        if fixed <= 0 or not _meets_cut(fixed, n_data, cut):
+        if fixed < minimum_fixed:
             continue
         if _equal_under_tail_intervals(data, body, intervals, n_data):
             _record_match(matches, seen, (sym, obj))
