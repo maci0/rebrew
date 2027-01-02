@@ -774,6 +774,15 @@ def _complete_match_offset(shorter: list[str], longer: list[str]) -> int:
         return 0
     if width < 256:
         return -1
+    extra = len(longer) - width
+    if extra <= 8:
+        # A small wrapper leaves only a few possible starts. Compare slices
+        # at those offsets without encoding either stream.
+        first = shorter[0]
+        for offset in range(1, extra + 1):
+            if longer[offset] == first and shorter == longer[offset : offset + width]:
+                return offset
+        return -1
     # One character per distinct key gives str.find instruction boundaries
     # and preserves exact key equality, even when keys contain delimiters.
     symbols = {key: chr(i) for i, key in enumerate(set(longer))}

@@ -78,10 +78,11 @@ class TestFindCommonRuns:
         assert find_common_runs(left, right) == []
 
     @pytest.mark.parametrize("swap", [False, True])
-    def test_contained_long_stream_uses_earliest_occurrence(self, swap: bool) -> None:
+    @pytest.mark.parametrize("suffix", ["abcd", "abcd" * 64])
+    def test_contained_long_stream_uses_earliest_occurrence(self, swap: bool, suffix: str) -> None:
         keys = "abcd" * 64
         short = _keyed(keys, 0x1000)
-        long = _keyed("x" + keys + "y" + keys, 0x2000)
+        long = _keyed("x" + keys + suffix, 0x2000)
         left, right = (long, short) if swap else (short, long)
         starts = (0x2001, 0x1000) if swap else (0x1000, 0x2001)
         runs = find_common_runs(left, right)

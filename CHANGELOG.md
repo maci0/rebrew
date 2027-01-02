@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Containment checks compare instruction slices directly when stream lengths differ by at most eight instructions.
 - **Performance:** Instruction comparisons skip alignment when one long instruction stream fully contains the other.
 - **Performance:** Instruction alignment skips subranges that cannot contain a qualifying run.
 - **Performance:** Long instruction comparisons skip alignment when no shared window can meet the requested minimum run. The screening window uses up to eight instructions.
