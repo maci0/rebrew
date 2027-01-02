@@ -235,12 +235,12 @@ def _size_or_zero(value: Any) -> int:
 
 def _count_ratio(a: Any, b: Any) -> float:
     if type(a) is int and type(b) is int:
-        a = max(0, a)
-        b = max(0, b)
+        if a <= 0:
+            return 1.0 if b <= 0 else 0.0
+        if b <= 0:
+            return 0.0
         if a == b:
             return 1.0
-        if a == 0 or b == 0:
-            return 0.0
         try:
             ratio = a / b if a < b else b / a
         except OverflowError:
@@ -252,7 +252,7 @@ def _count_ratio(a: Any, b: Any) -> float:
     if a_f == 0 or b_f == 0:
         return 0.0
     try:
-        ratio = min(a_f, b_f) / max(a_f, b_f)
+        ratio = a_f / b_f if a_f < b_f else b_f / a_f
     except OverflowError:
         return 0.0
     return math.nextafter(1.0, 0.0) if ratio >= 1.0 else ratio

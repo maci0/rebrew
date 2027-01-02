@@ -3061,6 +3061,25 @@ class TestImportSize:
         items = global_pair_candidates({0x2000: donor}, {0x1000: dest}, min_score=57.5, min_gap=0.0)
         assert [item["score"] for item in items] == [57.5]
 
+    @pytest.mark.parametrize(
+        ("a", "b", "expected"),
+        [
+            (-4, -2, 1.0),
+            (-4, 2, 0.0),
+            (3, 0, 0.0),
+            (0, 0, 1.0),
+            (3, 12, 0.25),
+            (12, 3, 0.25),
+            ("3", 12.0, 0.25),
+            (True, 0, 1.0),
+            (10**400, 10**400 + 1, float.fromhex("0x1.fffffffffffffp-1")),
+        ],
+    )
+    def test_stock_count_ratio_preserves_exact_numeric_boundaries(
+        self, a: Any, b: Any, expected: float
+    ) -> None:
+        assert ci_matching._count_ratio(a, b) == expected
+
     def test_score_gap_exact_boundary(self) -> None:
         # 9.99983 - 4.99983 is 4.999999999999999 in float, so ``>= 5.0``
         # flipped matched to ambiguous; the decimal gap stays exact.
