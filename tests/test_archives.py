@@ -155,6 +155,7 @@ class TestOmfArchive:
         module = b"".join(
             [
                 _record(0x80, b"\x05demo1"),
+                _record(0x88, b"\x00\x00" + b"comment" * 40),
                 _record(0x96, b"\x04TEXT\x04CODE"),
                 _record(0x98, b"\x21\x0b\x00\x01\x02\x00"),
                 _record(0x90, b"\x00\x01\x05_demo\x00\x00\x00"),

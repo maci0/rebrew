@@ -113,7 +113,7 @@ def _omf_archive_members(
         module_end = False
         while pos + 3 <= dictionary:
             kind = data[pos]
-            length = int.from_bytes(data[pos + 1 : pos + 3], "little")
+            length = data[pos + 1] | (data[pos + 2] << 8)
             end = pos + 3 + length
             if end > dictionary:
                 break

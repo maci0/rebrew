@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** OMF archive iteration reads record lengths directly from the mapped bytes.
 - **Performance:** OMF import scans skip non-comment record bodies and read record lengths without allocating slices.
 - **Performance:** Imports-only library inspection checks member prefixes before copying payloads.
 - **Performance:** COFF loading reads the raw symbol table for names only when LIEF leaves a name empty.
