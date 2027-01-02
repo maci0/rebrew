@@ -194,8 +194,17 @@ def covered_bytes(
     that do not know the section base pass ``None`` and get the merged total.
     """
     ranges: list[tuple[int, int]] = []
+    if section is not None:
+        section_start, section_size = section
+        if section_size <= 0:
+            return 0
+        section_end = section_start + section_size
+    else:
+        section_start = section_end = None
     sizes_get = sizes.get
     for va, vas in by_va.items():
+        if section_end is not None and va >= section_end:
+            continue
         if len(vas) == 1:
             e0 = vas[0]
             if type(e0) is dict:
@@ -213,12 +222,15 @@ def covered_bytes(
                 continue
             e0 = vas[0]
             e0_size = e0["size"] if type(e0) is dict else e0.size
-        parsed = try_parse_int(sizes_get(va))
+        registry_size = sizes_get(va)
+        parsed = registry_size if type(registry_size) is int else try_parse_int(registry_size)
         if parsed is None or parsed <= 0:
-            parsed = try_parse_int(e0_size)
+            parsed = e0_size if type(e0_size) is int else try_parse_int(e0_size)
         if parsed is None or parsed <= 0:
             continue
-        ranges.append((va, va + parsed))
+        end = va + parsed
+        if section_start is None or end > section_start:
+            ranges.append((va, end))
     if not ranges:
         return 0
     return merged_span_bytes(ranges, section)

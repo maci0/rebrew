@@ -165,6 +165,17 @@ class TestCoveredBytesCorruptSizes:
         }
         assert covered_bytes(by_va, {}) == 16
 
+    def test_section_keeps_spans_crossing_either_boundary(self) -> None:
+        by_va = {
+            0x100: [{"size": 2, "status": "EXACT"}],
+            0x112: [{"size": 1, "status": "EXACT"}],
+            0x119: [{"size": 8, "status": "EXACT"}],
+            0x120: [{"size": 5, "status": "EXACT"}],
+        }
+
+        assert covered_bytes(by_va, {0x112: 7}, (0x116, 10)) == 10
+        assert covered_bytes(by_va, {}, (0x116, 0)) == 0
+
     def test_corrupt_registry_size_falls_back_then_skips(self) -> None:
         by_va = {
             0x1000: [{"size": 8, "is_function": True, "status": "EXACT"}],
