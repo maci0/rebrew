@@ -872,7 +872,25 @@ def _member_offset(die: DIE, expression_parser: Callable[[], DWARFExprParser]) -
     return None
 
 
-def _struct_from_die(die: DIE, expression_parser: Callable[[], DWARFExprParser]) -> DwarfStruct:
+def _member_type_name(die: DIE, type_names: dict[tuple[str, int], str]) -> str:
+    attr = die.attributes.get("DW_AT_type")
+    if attr is None:
+        return "void"
+    if not isinstance(attr.raw_value, int):
+        return _die_type_name(die.get_DIE_from_attribute("DW_AT_type"))
+    key = (attr.form, attr.raw_value)
+    name = type_names.get(key)
+    if name is None:
+        name = _die_type_name(die.get_DIE_from_attribute("DW_AT_type"))
+        type_names[key] = name
+    return name
+
+
+def _struct_from_die(
+    die: DIE,
+    expression_parser: Callable[[], DWARFExprParser],
+    type_names: dict[tuple[str, int], str],
+) -> DwarfStruct:
     st = DwarfStruct(name=_die_name(die), byte_size=die.attributes["DW_AT_byte_size"].value)
     for child in die.iter_children():
         # Static data members carry DW_AT_external / DW_AT_declaration and no storage here.
@@ -884,7 +902,7 @@ def _struct_from_die(die: DIE, expression_parser: Callable[[], DWARFExprParser])
             DwarfField(
                 name=_die_name(child) or "<anon>",
                 offset=_member_offset(child, expression_parser),
-                type_str=_die_type_name(_die_ref(child, "DW_AT_type")),
+                type_str=_member_type_name(child, type_names),
             )
         )
     return st
@@ -927,6 +945,8 @@ def extract_dwarf(binary_path: Path, *, is_arm: bool = False) -> DwarfInfo:
             cu_file = _die_name(cu.get_top_DIE()) or "<cu>"
             cus.append(cu_file)
             expression_parser = lru_cache(maxsize=1)(partial(DWARFExprParser, cu.structs))
+            # Relative type references are scoped to this compilation unit.
+            type_names: dict[tuple[str, int], str] = {}
             for die in cu.iter_DIEs():
                 attrs = die.attributes
                 if (
@@ -935,7 +955,7 @@ def extract_dwarf(binary_path: Path, *, is_arm: bool = False) -> DwarfInfo:
                     and "DW_AT_byte_size" in attrs
                     and _die_name(die) not in structs_by_name
                 ):
-                    st = _struct_from_die(die, expression_parser)
+                    st = _struct_from_die(die, expression_parser, type_names)
                     structs_by_name[st.name] = st
                 elif die.tag == "DW_TAG_subprogram" and "DW_AT_low_pc" in attrs:
                     fn = _function_from_die(die, cu_file, is_arm=is_arm)
