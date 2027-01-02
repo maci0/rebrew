@@ -198,6 +198,20 @@ class TestBinaryInfo:
         assert section_at_va(info, 0x2050) is info.sections[".data"]
         assert section_at_va(info, 0x9050) is None
 
+    @pytest.mark.parametrize("key", [".data", "data-alias"])
+    def test_section_index_rebuilds_after_replacing_a_row(self, key: str) -> None:
+        from rebrew.formats.binary_model import section_at_va
+
+        old = SectionInfo(name=".data", va=0x2000, size=0x100, file_offset=0, raw_size=0x100)
+        new = SectionInfo(name=".data", va=0x2040, size=0x100, file_offset=0, raw_size=0x100)
+        info = BinaryInfo(path=Path("/tmp/test"), format="pe", sections={key: old})
+        assert section_at_va(info, 0x2050) is old
+
+        info.sections[key] = new
+
+        assert section_at_va(info, 0x2050) is new
+        assert section_at_va(info, 0x2010) is None
+
     def test_section_index_is_not_reused_for_a_mapping_at_a_freed_address(self) -> None:
         """A replacement can take the address of the mapping the index was built for."""
         from rebrew.formats.binary_model import section_at_va

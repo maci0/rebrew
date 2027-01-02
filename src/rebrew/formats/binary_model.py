@@ -21,6 +21,7 @@ import threading
 from dataclasses import dataclass, field
 lazy import os
 lazy import unicodedata
+lazy from bisect import bisect_right
 lazy from pathlib import Path
 lazy from typing import TYPE_CHECKING
 
@@ -267,7 +268,10 @@ def _build_section_index(
 
 
 def _section_index_for(
-    info: BinaryInfo, sections: dict[str, SectionInfo]
+    info: BinaryInfo,
+    sections: dict[str, SectionInfo],
+    *,
+    stale_rows: tuple[SectionInfo, ...] | None = None,
 ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]]:
     """Published section index for *sections*, built under ``_section_index_lock``.
 
@@ -283,7 +287,7 @@ def _section_index_for(
         published = getattr(info, "_section_index", None)
         if published is not None:
             index, (mapping, length) = published
-            if mapping is sections and length == len(sections):
+            if mapping is sections and length == len(sections) and index[2] is not stale_rows:
                 return index
         built = _build_section_index(sections)
         info._section_index = (built, (sections, len(sections)))
@@ -335,8 +339,6 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     (shared) ``BinaryInfo`` and rebuilt when the ``sections`` mapping is
     replaced or changes length.
     """
-    from bisect import bisect_right
-
     sections = info.sections
     index = _section_index_for(info, sections)
     starts, prefix_max_ends, rows = index
@@ -352,16 +354,14 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
         # Re-check identity via ``.get`` on the section's key (scan when
         # unnamed): a same-length replacement swaps the object.
         section_name = getattr(section, "name", None) if section is not None else None
-        still_mapped = (
-            sections.get(section_name) is section
-            if section_name is not None
-            else section is not None and any(row is section for row in sections.values())
-        )
+        still_mapped = section_name is not None and sections.get(section_name) is section
+        if not still_mapped and section is not None:
+            still_mapped = any(row is section for row in sections.values())
         if section is None or not still_mapped:
             # Mapping changed under us: rebuild against the live map and
             # publish under the same lock as the warm path.
             sections = info.sections
-            index = _section_index_for(info, sections)
+            index = _section_index_for(info, sections, stale_rows=rows)
             starts, prefix_max_ends, rows = index
             at = bisect_right(starts, va) - 1
             continue

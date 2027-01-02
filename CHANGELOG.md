@@ -1,4 +1,6 @@
 ## [Unreleased]
+- **Performance:** Binary section lookups reuse the bisect import across queries.
+- **Fix:** Section lookups rebuild a stale index after an in-place row replacement and accept aliased section keys.
 - **Performance:** ELF relocation deduplication preserves ordered runs for sorting, and PE spans sort in place.
 - **Performance:** ELF relocation parsing reuses the width of consecutive entries of the same type.
 - **Performance:** Relocation span validation reuses section bounds and skips deduplication for already-unique PE sites.
