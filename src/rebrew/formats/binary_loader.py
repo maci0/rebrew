@@ -1248,10 +1248,13 @@ def extract_bytes_at_va(
         avail = section.raw_size - offset
         if avail <= 0:
             return b""
-        max_read = min(size, avail)
-        if file_pos < 0 or file_pos + max_read > len(info.data):
+        if file_pos < 0:
             return None
-        data = info.data[file_pos : file_pos + max_read]
+        end = file_pos + min(size, avail)
+        image = info.data
+        if end > len(image):
+            return None
+        data = image[file_pos:end]
         # A request that runs past the raw bytes but inside the mapped
         # extent (BSS tail) returns what is on disk, same rule as
         # va_to_file_offset's containment.
