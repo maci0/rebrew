@@ -806,14 +806,14 @@ def find_common_runs(
     if complete_prefix:
         blocks = [(0, 0, width), (len(left), len(right), 0)]
     else:
-        # Every qualifying run of three or more instructions contains a
-        # shared triple. Check long streams before the quadratic alignment,
-        # which is especially costly when isolated instructions repeat.
-        if width >= 256 and min_run >= 3 and left_keys[:3] != right_keys[:3]:
-            left_triples = set(zip(left_keys, left_keys[1:], left_keys[2:], strict=False))
-            if left_triples.isdisjoint(
-                zip(right_keys, right_keys[1:], right_keys[2:], strict=False)
-            ):
+        # A qualifying run contains a shared window no longer than the
+        # requested minimum. Cap the window to bound the cost of screening
+        # long streams before quadratic alignment.
+        window = min(min_run, 8)
+        if width >= 256 and window >= 3 and left_keys[:window] != right_keys[:window]:
+            offsets = range(window)
+            left_windows = set(zip(*(left_keys[i:] for i in offsets), strict=False))
+            if left_windows.isdisjoint(zip(*(right_keys[i:] for i in offsets), strict=False)):
                 return []
         blocks = difflib.SequenceMatcher(
             None, left_keys, right_keys, autojunk=False

@@ -123,11 +123,19 @@ class TestFindCommonRuns:
     def test_empty_side_yields_no_runs(self) -> None:
         assert find_common_runs([], _insns(EPILOGUE)) == []
 
-    def test_long_streams_with_only_short_runs(self) -> None:
-        left = _keyed("abcd" * 64, 0x1000)
-        right = _keyed("acbd" * 64, 0x2000)
-        assert find_common_runs(left, right, min_run=3) == []
-        assert max(run.length for run in find_common_runs(left, right, min_run=2)) == 2
+    @pytest.mark.parametrize(
+        ("left_keys", "right_keys", "short_run"),
+        [("abcd", "acbd", 2), ("abcd", "abce", 3), ("abcdefghi", "abcdefghj", 8)],
+    )
+    def test_long_streams_with_only_short_runs(
+        self, left_keys: str, right_keys: str, short_run: int
+    ) -> None:
+        left = _keyed(left_keys * 64, 0x1000)
+        right = _keyed(right_keys * 64, 0x2000)
+        assert find_common_runs(left, right, min_run=short_run + 1) == []
+        assert (
+            max(run.length for run in find_common_runs(left, right, min_run=short_run)) == short_run
+        )
 
     def test_long_streams_keep_a_run_at_the_end(self) -> None:
         left = _keyed("abcd" * 64 + "wxyz", 0x1000)
