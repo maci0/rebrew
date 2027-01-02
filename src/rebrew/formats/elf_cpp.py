@@ -492,8 +492,7 @@ def extract_classes(img: ELFImage, class_filter: str | None = None) -> list[CppC
             t_va, t_sym = img.resolve_ptr_symbol(slot_va)
             if t_sym and t_sym.startswith("_ZTI"):
                 break
-            raw_word = img.read_i32(slot_va)
-            if raw_word is not None and raw_word < 0 and t_sym is None:
+            if t_sym is None and (img.read_i32(slot_va) or 0) < 0:
                 break
             if t_va == 0 and t_sym is None:
                 continue
@@ -510,13 +509,15 @@ def extract_classes(img: ELFImage, class_filter: str | None = None) -> list[CppC
 
     # 3. Attach member functions from .symtab for matched classes
     if classes:
-        cand_funcs: list[tuple[int, int, str]] = []
+        function_type = lief.ELF.Symbol.TYPE.FUNC
+        va_mask = ~1 if img.is_arm else ~0
         for sym in img.elf.symtab_symbols:
-            sname = _sym_name(sym.name)
-            if sym.type == lief.ELF.Symbol.TYPE.FUNC and sym.size > 0 and sname.startswith("_Z"):
-                va = int(sym.value) & (~1 if img.is_arm else ~0)
-                cand_funcs.append((va, int(sym.size), sname))
-        for va, sz, sym_name in cand_funcs:
+            sym_name = _sym_name(sym.name)
+            if not sym_name.startswith("_Z") or sym.type != function_type:
+                continue
+            sz = int(sym.size)
+            if sz <= 0:
+                continue
             dm = img.demangle(sym_name)
             paren = dm.find("(")
             head = dm[:paren] if paren != -1 else dm
@@ -525,8 +526,10 @@ def extract_classes(img: ELFImage, class_filter: str | None = None) -> list[CppC
             if "::" not in head:
                 continue
             owner = head.rsplit("::", 1)[0]
-            if owner in classes:
-                classes[owner].methods.append((va, sz, sym_name, dm))
+            info = classes.get(owner)
+            if info is not None:
+                va = int(sym.value) & va_mask
+                info.methods.append((va, sz, sym_name, dm))
         for info in classes.values():
             info.methods.sort(key=lambda x: x[0])
 
