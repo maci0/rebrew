@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** NE import tables unpack each module’s import words in one operation.
 - **Performance:** NE named imports validate and decode one byte slice per name.
 - **Performance:** NE far-call analysis tracks visited offsets by relocation kind without constructing tuple keys for every word.
 - **Performance:** NE far-call analysis avoids per-word sets when recording visited chain values.

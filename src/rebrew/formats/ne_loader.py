@@ -694,9 +694,15 @@ def parse_imports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeImpor
             # as 1991 SkiFree have the non-resident name table here).
             if not (0 < count <= 0x1000) or pos + count * 2 > len(data):
                 break
-            for _ in range(count):
-                v = u16(data, pos)
-                pos += 2
+            end = pos + count * 2
+            if pos >= 0:
+                words = struct.unpack_from(f"<{count}H", data, pos)
+            else:
+                # Direct callers can supply negative offsets, which u16
+                # interprets relative to the end of the file.
+                words = tuple(u16(data, off) for off in range(pos, end, 2))
+            pos = end
+            for v in words:
                 if v & 0x8000:
                     mod.imports.append(NeImport(name=_import_name(v & 0x7FFF)))
                 else:
