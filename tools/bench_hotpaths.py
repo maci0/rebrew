@@ -335,9 +335,12 @@ def git_provenance() -> dict[str, str]:
         text=True,
         check=True,
     ).stdout.splitlines()
+    digest = hashlib.sha256(diff)
     for relpath in sorted(untracked):
-        diff += relpath.encode() + b"\0" + (_REPO_ROOT / relpath).read_bytes() + b"\0"
-    return {"revision": revision, "diff_sha256": hashlib.sha256(diff).hexdigest()}
+        digest.update(relpath.encode() + b"\0")
+        digest.update((_REPO_ROOT / relpath).read_bytes())
+        digest.update(b"\0")
+    return {"revision": revision, "diff_sha256": digest.hexdigest()}
 
 
 def provenance_guard(
