@@ -732,15 +732,19 @@ def parse_exports(data: bytes, ne_offset: int, header: NeHeader) -> list[NeExpor
         header.entry_table_offset,
     ]
     end = h + min((o for o in candidates if o > header.resident_names_offset), default=len(data))
+    data_length = len(data)
+    table_limit = min(end, data_length)
     exports: list[NeExport] = []
     try:
-        while pos < end and pos + 2 <= len(data):
+        while pos < end and pos + 2 <= data_length:
             ln = data[pos]
             if ln == 0 or ln > 63:
                 break  # empty name or implausible length ends the table
-            if pos + 1 + ln + 2 > min(end, len(data)):
+            name_end = pos + 1 + ln
+            if name_end + 2 > table_limit:
                 break
-            name, pos = _pascal_string(data, pos)
+            name = data[pos + 1 : name_end].decode("latin-1")
+            pos = name_end
             ordinal = u16(data, pos)
             pos += 2
             exports.append(NeExport(name=name, ordinal=ordinal))
