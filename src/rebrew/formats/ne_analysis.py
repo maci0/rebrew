@@ -17,6 +17,7 @@ lazy from rebrew.formats.ne_loader import (
     parse_exports,
     parse_segments,
     read_ne_header,
+    u16,
 )
 lazy from rebrew.formats.ne_relocations import (
     ADDITIVE_FLAG,
@@ -487,11 +488,7 @@ def internal_far_calls(ne: NeImage) -> dict[tuple[int, int], tuple[int, int]]:
                     walkers.add(values)
                 site = word - field
                 if site >= 0 and site + 5 <= len(raw) and raw[site] == FAR_CALL_OPCODE:
-                    offset = (
-                        int.from_bytes(raw[site + 1 : site + 3], "little")
-                        if kind == SOURCE_SELECTOR
-                        else fixup.addend
-                    )
+                    offset = u16(raw, site + 1) if kind == SOURCE_SELECTOR else fixup.addend
                     result = (fixup.target, offset)
                     claims = direct if word == location else chained
                     if claims.setdefault(site, result) != result:

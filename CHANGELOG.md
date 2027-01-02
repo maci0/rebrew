@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** NE far-call analysis reads selector offsets without slicing the segment bytes.
 - **Performance:** NE relocation chain walkers compute the last readable word offset once per chain.
 - **Performance:** NE relocation parsing reuses collected fixup sites to stop overlapping and cyclic chains.
 - **Performance:** Delphi form rendering reuses property indentation within each component.
