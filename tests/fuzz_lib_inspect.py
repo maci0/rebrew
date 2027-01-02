@@ -157,7 +157,7 @@ def run_one_input(data: bytes) -> None:
             for entry in rows:
                 assert isinstance(entry, dict)
                 assert isinstance(entry.get("member"), str) and entry["member"]
-                assert entry.get("kind") in ("import", "coff", "unparsed")
+                assert entry.get("kind") in ("import", "coff", "omf", "unparsed")
                 if entry["kind"] == "import":
                     defines = entry["defines"]
                     assert isinstance(defines, list) and defines
@@ -168,6 +168,20 @@ def run_one_input(data: bytes) -> None:
                         assert section["index"] == i
                         assert type(section["size"]) is int and section["size"] >= 0
                     assert definitions_of(entry, "\x00-no-such-symbol-\x00") == []
+                elif entry["kind"] == "omf":
+                    assert isinstance(entry["code_symbols"], list)
+                    assert all(isinstance(symbol, str) for symbol in entry["code_symbols"])
+                    assert isinstance(entry["imports"], list)
+                    for imported in entry["imports"]:
+                        assert isinstance(imported["symbol"], str)
+                        assert isinstance(imported["dll"], str)
+                        ordinal = imported["ordinal"]
+                        import_name = imported["import_name"]
+                        if ordinal is None:
+                            assert isinstance(import_name, str)
+                        else:
+                            assert type(ordinal) is int and ordinal >= 0
+                            assert import_name is None
             # Pair across the disk-read boundary: identical rows on re-read.
             assert inspect_archive(Path(name)) == rows
         finally:
