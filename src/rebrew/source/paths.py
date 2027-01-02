@@ -20,24 +20,24 @@ _INCLUDE_SCAN_RE = re.compile(
 )
 
 
-def _resolved_header(source_dir: Path, resolved_source: Path, name: str) -> Path | None:
+def _rebased_header(
+    source_dir: Path, resolved_output: Path, source_prefix: str, relative_prefix: str, name: str
+) -> str | None:
     """Resolve one quoted include, using the resolved directory for a plain filename."""
-    relative = Path(name)
-    if relative.is_absolute():
-        return None
-    if os.name == "posix" and relative.name == name and name != "..":
-        candidate = resolved_source / name
+    if source_prefix and "/" not in name and name not in (".", ".."):
         try:
-            mode = candidate.lstat().st_mode
+            mode = os.lstat(source_prefix + name).st_mode
         except FileNotFoundError, NotADirectoryError:
             return None
         except OSError:
             pass
         else:
             if not stat.S_ISLNK(mode):
-                return candidate if stat.S_ISREG(mode) else None
+                return relative_prefix + name if stat.S_ISREG(mode) else None
+    if Path(name).is_absolute():
+        return None
     target = resolved_path(source_dir / name)
-    return target if target.is_file() else None
+    return Path(os.path.relpath(target, resolved_output)).as_posix() if target.is_file() else None
 
 
 def rebase_includes(text: str, source_dir: Path, output_dir: Path) -> str:
@@ -53,6 +53,14 @@ def rebase_includes(text: str, source_dir: Path, output_dir: Path) -> str:
     resolved_source = resolved_path(source_dir)
     if resolved_source == resolved_output:
         return text
+    source_prefix = relative_prefix = ""
+    if os.name == "posix":
+        source_prefix = os.fspath(resolved_source)
+        if not source_prefix.endswith("/"):
+            source_prefix += "/"
+        relative_dir = os.path.relpath(resolved_source, resolved_output)
+        if relative_dir != ".":
+            relative_prefix = relative_dir + "/"
     edits: list[tuple[int, int, str]] = []
     rebased_names: dict[str, str | None] = {}
     for match in _INCLUDE_SCAN_RE.finditer(text):
@@ -60,11 +68,8 @@ def rebase_includes(text: str, source_dir: Path, output_dir: Path) -> str:
         if name is None:
             continue
         if name not in rebased_names:
-            target = _resolved_header(source_dir, resolved_source, name)
-            rebased_names[name] = (
-                Path(os.path.relpath(target, resolved_output)).as_posix()
-                if target is not None
-                else None
+            rebased_names[name] = _rebased_header(
+                source_dir, resolved_output, source_prefix, relative_prefix, name
             )
         if (rebased := rebased_names[name]) is not None:
             edits.append((match.start(1), match.end(1), rebased))
