@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Section lookups check the row's name directly and scan by identity only for aliased or unnamed rows.
 - **Performance:** File-backed byte reads reuse the loaded image and calculated end offset for bounds checking and slicing.
 - **Performance:** Zero-address section checks avoid constructing and searching a list of mapped sections.
 - **Performance:** Mapped-address checks read the shared section index without a preliminary address lookup.

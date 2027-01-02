@@ -356,14 +356,14 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     while at >= 0:
         if va >= prefix_max_ends[at]:
             break
-        section: SectionInfo | None = rows[at]
-        # Re-check identity via ``.get`` on the section's key (scan when
-        # unnamed): a same-length replacement swaps the object.
-        section_name = getattr(section, "name", None) if section is not None else None
-        still_mapped = section_name is not None and sections.get(section_name) is section
-        if not still_mapped and section is not None:
-            still_mapped = any(row is section for row in sections.values())
-        if section is None or not still_mapped:
+        section = rows[at]
+        # The usual row is stored under its own name. Aliased keys and
+        # unnamed rows still need the identity scan before a rebuild.
+        try:
+            still_mapped = sections.get(section.name) is section
+        except AttributeError:
+            still_mapped = False
+        if not still_mapped and not any(row is section for row in sections.values()):
             # Mapping changed under us: rebuild against the live map and
             # publish under the same lock as the warm path.
             sections = info.sections
