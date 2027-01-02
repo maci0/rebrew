@@ -403,8 +403,7 @@ def find_orphans(
             fn_remaining -= live_fn
 
     sources = [Path(s) for s in source_strs] if (fn_remaining or data_remaining) else []
-    any_remaining = fn_remaining | data_remaining
-    if any_remaining:
+    if sources:
         from rebrew.config.address_comments import (
             DEFAULT_ADDRESS_COMMENTS,
             address_comment_layout,
@@ -424,10 +423,6 @@ def find_orphans(
                     )
                 except OSError, ValueError:
                     custom_syntax = True
-
-        remaining_by_va: dict[int, set[str]] = {}
-        for mod, va in any_remaining:
-            remaining_by_va.setdefault(va, set()).add(mod)
 
         fn_pending = set(fn_remaining)
         data_pending = set(data_remaining)
@@ -451,13 +446,12 @@ def find_orphans(
                     continue
                 hit = False
                 for match in ADDRESS_BYTES_MODULE_VA_RE.finditer(raw):
-                    va_val = int(match.group(2), 16)
-                    mods = remaining_by_va.get(va_val)
-                    if mods is not None:
-                        mod_str = match.group(1).decode("utf-8", errors="replace")
-                        if mod_str in mods:
-                            hit = True
-                            break
+                    candidate_va = int(match.group(2), 16)
+                    candidate_module = match.group(1).decode("utf-8", errors="replace")
+                    candidate = (candidate_module, candidate_va)
+                    if candidate in fn_remaining or candidate in data_remaining:
+                        hit = True
+                        break
                 if not hit:
                     continue
                 # Decode the bytes already in hand; read_source_text would

@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Orphan scans check source anchors against the existing candidate sets without building a second address index.
 - **Performance:** Recommendations collect drift and unchecked data in one pass and reuse target visibility by module.
 - **Performance:** PDB export snapshots the target scope and reuses visibility decisions while collecting data symbols.
 - **Performance:** Todo reuses target visibility decisions for rows in the same module when collecting data drift.
