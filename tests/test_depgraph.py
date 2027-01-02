@@ -667,6 +667,32 @@ class TestEdgeCases:
 class TestBinaryCallEdges:
     """--binary edge extraction maps call sites inside function ranges."""
 
+    def test_cached_caller_stops_at_the_next_range_start(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.binary.analysis import Xref
+        from rebrew.depgraph import binary_call_edges
+
+        refs = [
+            Xref(kind="call", from_va=0x1001, to_va=0x2000),
+            Xref(kind="call", from_va=0x1020, to_va=0x2004),
+            Xref(kind="jmp", from_va=0x1100, to_va=0x2000),
+            Xref(kind="call", from_va=0x1120, to_va=0x2004),
+            Xref(kind="call", from_va=0x1400, to_va=0x2000),
+        ]
+        monkeypatch.setattr("rebrew.binary.analysis.scan_references", lambda info: refs)
+        ranges = [
+            (0x1000, 0x1300, "outer"),
+            (0x1100, 0x1120, "inner"),
+            (0x2000, 0x2004, "callee_a"),
+            (0x2004, 0x2010, "callee_b"),
+        ]
+        assert binary_call_edges(None, ranges) == [
+            ("outer", "callee_a"),
+            ("outer", "callee_b"),
+            ("inner", "callee_a"),
+        ]
+
     def test_ne_binary_edges(self, tmp_path) -> None:
         from bin_util import make_ne
 

@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Binary dependency graphs reuse verified caller ranges across nearby references.
 - **Performance:** Dependency graphs reuse extern sets and order only the callees used by functions with sparse references.
 - **Performance:** Instruction submatching reports a complete common prefix directly without a quadratic search.
 - **Performance:** Unordered section tiling filters crowded candidate groups by their second unmasked byte.

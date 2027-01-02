@@ -391,27 +391,44 @@ def binary_call_edges(info: Any, ranges: list[tuple[int, int, str]]) -> list[tup
         max_hi = max(max_hi, hi)
         prefix_max_hi.append(max_hi)
 
-    def func_at(va: int) -> str | None:
+    def range_index_at(va: int) -> int:
         idx = bisect.bisect_right(starts, va) - 1
         # A shorter range nested in a longer one must not hide the outer tail;
         # prefix_max_hi stops the scan as soon as no earlier range can reach va.
-        while idx >= 0 and prefix_max_hi[idx] > va:
-            lo, hi, name = ordered[idx]
-            if lo <= va < hi:
-                return name
+        while idx >= 0:
+            if va < ordered[idx][1]:
+                return idx
+            if prefix_max_hi[idx] <= va:
+                break
             idx -= 1
-        return None
+        return -1
 
     edges: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
+    caller_low = caller_high = 0
+    caller = None
     for ref in scan_references(info):
         if ref.kind not in ("call", "jmp"):
             continue
-        caller = func_at(ref.from_va)
-        callee = func_at(ref.to_va)
-        if caller and callee and caller != callee and (caller, callee) not in seen:
-            seen.add((caller, callee))
-            edges.append((caller, callee))
+        if not caller_low <= ref.from_va < caller_high:
+            caller_index = range_index_at(ref.from_va)
+            if caller_index < 0:
+                continue
+            caller_low, caller_high, caller = ordered[caller_index]
+            # A later range start can change which function owns the address.
+            if caller_index + 1 < len(starts):
+                caller_high = min(caller_high, starts[caller_index + 1])
+        if not caller:
+            continue
+        callee_index = range_index_at(ref.to_va)
+        if callee_index < 0:
+            continue
+        callee = ordered[callee_index][2]
+        if callee and caller != callee:
+            edge = (caller, callee)
+            if edge not in seen:
+                seen.add(edge)
+                edges.append(edge)
     return edges
 
 
