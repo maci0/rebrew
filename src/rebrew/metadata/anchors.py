@@ -1176,7 +1176,8 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
             if has_block_comment is None:
                 has_block_comment = "/*" in source
             if has_block_comment:
-                last_open = rfind("/*", 0, line_start)
+                # The previous anchor already checked the prefix before its line.
+                last_open = rfind("/*", line_cursor, line_start)
                 if last_open >= 0 and find("*/", last_open + 2, line_start) < 0:
                     return None
         if line_start > brace_cursor:
