@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Dependency graph summaries reuse callee counts and limit sorting to the displayed rankings.
 - **Performance:** One-hop dependency views find neighbours without building an adjacency index for the entire graph.
 - **Performance:** DOT dependency graphs reuse node IDs across direct and dispatch edges.
 - **Performance:** Binary dependency graphs reuse verified caller ranges across nearby references.

@@ -20,7 +20,8 @@ from typing import Any, Literal, TypedDict
 lazy import bisect
 lazy import contextlib
 lazy import operator
-lazy from collections import defaultdict
+lazy from collections import Counter, defaultdict
+lazy from heapq import nlargest, nsmallest
 lazy from itertools import chain
 lazy from pathlib import Path
 
@@ -1272,27 +1273,32 @@ def render_summary(
             lines.append(f"  {status}: {count}")
 
     # Find leaf functions (no outgoing calls) that are reversed
-    all_edges = edges + (dispatch_edges or [])
-    callers = {e[0] for e in all_edges}
-    callees = {e[1] for e in all_edges}
+    dispatch = dispatch_edges or ()
+    callers = set(map(operator.itemgetter(0), chain(edges, dispatch)))
+    callee_counts = Counter(map(operator.itemgetter(1), chain(edges, dispatch)))
     leaves = [
         n
         for n in nodes
-        if n not in callers and n in callees and nodes[n]["status"] not in ("UNKNOWN", "DISPATCH")
+        if n not in callers
+        and n in callee_counts
+        and nodes[n]["status"] not in ("UNKNOWN", "DISPATCH")
     ]
     if leaves:
         lines.append(f"\nLeaf functions (reversed, no outgoing calls): {len(leaves)}")
-        lines.extend(f"  - {name} [{nodes[name]['status']}]" for name in sorted(leaves)[:10])
+        lines.extend(f"  - {name} [{nodes[name]['status']}]" for name in nsmallest(10, leaves))
         if len(leaves) > 10:
             lines.append(f"  ... and {len(leaves) - 10} more")
 
-    callee_counts: dict[str, int] = {}
-    for _, callee in all_edges:
-        callee_info = nodes.get(callee)
-        if callee_info and callee_info["status"] == "UNKNOWN":
-            callee_counts[callee] = callee_counts.get(callee, 0) + 1
-    if callee_counts:
-        top_blockers = sorted(callee_counts.items(), key=lambda x: -x[1])[:10]
+    top_blockers = nlargest(
+        10,
+        (
+            (callee, count)
+            for callee, count in callee_counts.items()
+            if (info := nodes.get(callee)) and info["status"] == "UNKNOWN"
+        ),
+        key=operator.itemgetter(1),
+    )
+    if top_blockers:
         lines.append("\nTop unreversed blockers (called by most):")
         for name, count in top_blockers:
             lines.append(f"  - {name}: called by {counted(count, 'function')}")

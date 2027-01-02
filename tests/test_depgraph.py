@@ -642,6 +642,19 @@ class TestRenderers:
         assert "dispatch" in result
         assert "DISPATCH" in result
 
+    def test_summary_blockers_keep_first_edge_order_at_the_limit(self) -> None:
+        targets = [f"unresolved_{i}" for i in reversed(range(12))]
+        nodes: dict[str, NodeInfo] = {
+            name: {"status": "UNKNOWN", "va": None, "file": ""} for name in targets
+        }
+        edges = [("caller", name) for name in targets]
+        dispatch = [("table", targets[-1])]
+        result = render_summary(nodes, edges, dispatch)
+        ranking = result.split("Top unreversed blockers (called by most):\n", 1)[1]
+        assert [line.strip().split(":", 1)[0] for line in ranking.splitlines()] == [
+            f"- {name}" for name in [targets[-1], *targets[:9]]
+        ]
+
     def test_summary_with_non_standard_statuses(self) -> None:
         """Summary reports non-standard statuses such as SKIP and SIZE_MISMATCH."""
         nodes: dict[str, NodeInfo] = {
