@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Instruction normalization caches resolved architecture and mode settings while continuing to obtain thread-local Capstone handles.
 - **Performance:** The x86-32 normalizer reuses branch text prefixes, comparison keys, and signed short offsets.
 - **Performance:** The x86-32 normalizer reuses text and keys for ModR/M memory operands without a displacement.
 - **Performance:** The x86-32 normalizer reuses preformatted text and keys for register-direct ModR/M instructions.

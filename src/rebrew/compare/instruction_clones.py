@@ -653,21 +653,22 @@ def _x86_32_normalized_instructions(code: bytes, va: int, md: Any) -> list[Norma
     return out
 
 
-_DEFAULT_ARCH_MODE: tuple[int, int] | None = None
+@lru_cache(maxsize=128)
+def _normalizer_mode(cs_arch: int | str, cs_mode: int | str) -> tuple[int, int, bool]:
+    """Resolve architecture and mode independently of the thread's handle."""
+    default_arch = resolve_capstone(DEFAULT_CS_ARCH)
+    default_mode = resolve_capstone(DEFAULT_CS_MODE)
+    arch = default_arch if cs_arch == DEFAULT_CS_ARCH else resolve_capstone(cs_arch)
+    mode = default_mode if cs_mode == DEFAULT_CS_MODE else resolve_capstone(cs_mode)
+    return arch, mode, arch == default_arch and mode == default_mode
 
 
 def _resolve_normalizer(
     cs_arch: int | str, cs_mode: int | str, *, via_full_capstone: bool = False
 ) -> tuple[Any, bool]:
     """Resolve Capstone handle and whether the x86-32 fast decoder applies."""
-    global _DEFAULT_ARCH_MODE
-    if _DEFAULT_ARCH_MODE is None:
-        _DEFAULT_ARCH_MODE = (resolve_capstone(DEFAULT_CS_ARCH), resolve_capstone(DEFAULT_CS_MODE))
-    arch = _DEFAULT_ARCH_MODE[0] if cs_arch == DEFAULT_CS_ARCH else resolve_capstone(cs_arch)
-    mode = _DEFAULT_ARCH_MODE[1] if cs_mode == DEFAULT_CS_MODE else resolve_capstone(cs_mode)
-    md = capstone_handle(arch, mode)
-    use_fast = not via_full_capstone and (arch, mode) == _DEFAULT_ARCH_MODE
-    return md, use_fast
+    arch, mode, use_fast = _normalizer_mode(cs_arch, cs_mode)
+    return capstone_handle(arch, mode), use_fast and not via_full_capstone
 
 
 def _normalize_with_handle(code: bytes, va: int, md: Any, use_fast: bool) -> list[NormalizedInsn]:
