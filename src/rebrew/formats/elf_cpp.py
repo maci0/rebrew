@@ -26,6 +26,7 @@ import re
 import struct
 from collections import defaultdict
 from dataclasses import dataclass, field
+lazy from collections.abc import Callable
 lazy from functools import lru_cache, partial
 lazy from itertools import batched
 lazy from pathlib import Path
@@ -858,20 +859,20 @@ def _die_type_name(die: DIE | None, depth: int = 0) -> str:
     return name or "void"
 
 
-def _member_offset(die: DIE) -> int | None:
+def _member_offset(die: DIE, expression_parser: Callable[[], DWARFExprParser]) -> int | None:
     """Byte offset from ``DW_AT_data_member_location``, or None when absent or not constant."""
     attr = die.attributes.get("DW_AT_data_member_location")
     if attr is None:
         return None
     if isinstance(attr.value, int):
         return attr.value
-    ops = DWARFExprParser(die.cu.structs).parse_expr(attr.value)
+    ops = expression_parser().parse_expr(attr.value)
     if len(ops) == 1 and ops[0].op_name == "DW_OP_plus_uconst":
         return int(ops[0].args[0])
     return None
 
 
-def _struct_from_die(die: DIE) -> DwarfStruct:
+def _struct_from_die(die: DIE, expression_parser: Callable[[], DWARFExprParser]) -> DwarfStruct:
     st = DwarfStruct(name=_die_name(die), byte_size=die.attributes["DW_AT_byte_size"].value)
     for child in die.iter_children():
         # Static data members carry DW_AT_external / DW_AT_declaration and no storage here.
@@ -882,7 +883,7 @@ def _struct_from_die(die: DIE) -> DwarfStruct:
         st.fields.append(
             DwarfField(
                 name=_die_name(child) or "<anon>",
-                offset=_member_offset(child),
+                offset=_member_offset(child, expression_parser),
                 type_str=_die_type_name(_die_ref(child, "DW_AT_type")),
             )
         )
@@ -925,6 +926,7 @@ def extract_dwarf(binary_path: Path, *, is_arm: bool = False) -> DwarfInfo:
         for cu in elf.get_dwarf_info().iter_CUs():
             cu_file = _die_name(cu.get_top_DIE()) or "<cu>"
             cus.append(cu_file)
+            expression_parser = lru_cache(maxsize=1)(partial(DWARFExprParser, cu.structs))
             for die in cu.iter_DIEs():
                 attrs = die.attributes
                 if (
@@ -933,7 +935,7 @@ def extract_dwarf(binary_path: Path, *, is_arm: bool = False) -> DwarfInfo:
                     and "DW_AT_byte_size" in attrs
                     and _die_name(die) not in structs_by_name
                 ):
-                    st = _struct_from_die(die)
+                    st = _struct_from_die(die, expression_parser)
                     structs_by_name[st.name] = st
                 elif die.tag == "DW_TAG_subprogram" and "DW_AT_low_pc" in attrs:
                     fn = _function_from_die(die, cu_file, is_arm=is_arm)

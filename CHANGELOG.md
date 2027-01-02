@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** DWARF extraction reuses a lazily created expression parser within each compilation unit.
 - **Performance:** ELF class extraction skips signed reads of named vtable slots and attaches methods in one pass over symbols.
 - **Performance:** Qt 4 metadata reads method and property tables in blocks.
 - **Performance:** Qt 4 metadata parses class-info pairs and enum values in blocks while preserving signed enum values.
