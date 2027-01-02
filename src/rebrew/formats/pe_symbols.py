@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass, field
+from functools import lru_cache
 lazy import bisect
 lazy import itertools
 lazy from collections.abc import Iterable, Iterator
@@ -662,7 +663,6 @@ def pe_directories(path: str | Path, *, pe: Any | None = None) -> PeDirectories:
 # Symbol naming
 # ---------------------------------------------------------------------------
 
-_DLL_TOKEN_CACHE: dict[str, str] = {}
 _DLL_TOKEN_CACHE_MAX = 256
 
 
@@ -696,20 +696,16 @@ def _sanitize_identifier(text: str) -> str:
     return sanitized
 
 
+@lru_cache(maxsize=_DLL_TOKEN_CACHE_MAX)
 def _dll_token(dll: str) -> str:
     """Normalized DLL stem for :func:`iat_symbol_name`, cached across imports."""
-    cached = _DLL_TOKEN_CACHE.get(dll)
-    if cached is not None:
-        return cached
-    token = PureWindowsPath(dll).name
+    token = dll
+    if "\\" in dll or "/" in dll or ":" in dll:
+        token = PureWindowsPath(dll).name
     if "." in token:
         token = token.rsplit(".", 1)[0]
     token = token.lower() if token.isascii() else ascii_slug(token).lower()
-    token = _sanitize_identifier(token)
-    if len(_DLL_TOKEN_CACHE) >= _DLL_TOKEN_CACHE_MAX:
-        _DLL_TOKEN_CACHE.clear()
-    _DLL_TOKEN_CACHE[dll] = token
-    return token
+    return _sanitize_identifier(token)
 
 
 def iat_symbol_name(dll: str, name: str, ordinal: int | None) -> str:
