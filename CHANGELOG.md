@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Qt 4 metadata reads method and property tables in blocks.
 - **Performance:** Qt 4 metadata parses class-info pairs and enum values in blocks while preserving signed enum values.
 - **Performance:** Qt 4 metadata reads contiguous numeric rows with one segment lookup.
 - **Performance:** Qt 4 metadata extraction caches repeated method and property strings in larger tables.

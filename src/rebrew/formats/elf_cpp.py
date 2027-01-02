@@ -27,6 +27,7 @@ import struct
 from collections import defaultdict
 from dataclasses import dataclass, field
 lazy from functools import lru_cache, partial
+lazy from itertools import batched
 lazy from pathlib import Path
 
 lazy from elftools.dwarf.die import DIE
@@ -645,10 +646,9 @@ def extract_qt4_metaobjects(
                     (_qt4_str(img, stringdata_va, k_idx), _qt4_str(img, stringdata_va, v_idx))
                 )
 
-        if m_count <= 2048 and m_off > 0:
-            for i in range(m_count):
-                base = data_va + (m_off + 5 * i) * 4
-                sig_i, prm_i, ret_i, tag_i, flg = img._read_u32_row(base, 5)
+        if 0 < m_count <= 2048 and m_off > 0:
+            method_words = img._read_u32_row(data_va + m_off * 4, m_count * 5)
+            for sig_i, prm_i, ret_i, tag_i, flg in batched(method_words, 5, strict=True):
                 mtype = flg & 0x0C
                 kind = "signal" if mtype == 0x04 else ("slot" if mtype == 0x08 else "method")
                 info.methods.append(
@@ -662,10 +662,9 @@ def extract_qt4_metaobjects(
                     )
                 )
 
-        if p_count <= 512 and p_off > 0:
-            for i in range(p_count):
-                base = data_va + (p_off + 3 * i) * 4
-                nm_i, tp_i, flg = img._read_u32_row(base, 3)
+        if 0 < p_count <= 512 and p_off > 0:
+            property_words = img._read_u32_row(data_va + p_off * 4, p_count * 3)
+            for nm_i, tp_i, flg in batched(property_words, 3, strict=True):
                 info.properties.append(
                     QtPropertyMeta(
                         name=_qt4_str(img, stringdata_va, nm_i),
