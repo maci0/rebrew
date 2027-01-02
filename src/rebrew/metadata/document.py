@@ -1226,6 +1226,13 @@ def parse_metadata_key(key: str) -> tuple[str, int] | None:
         True
 
     """
+    if key[-11:-8] == ".0x":
+        digits = key[-8:]
+        if not digits.strip("0123456789abcdefABCDEF"):
+            module = key[:-11]
+            return (module if module.isascii() else unicodedata.normalize("NFC", module)), int(
+                digits, 16
+            )
     match = _META_KEY_MATCH(key)
     if match is None:
         return None
@@ -1244,10 +1251,10 @@ def build_metadata_key_index(doc: dict[str, Any]) -> dict[tuple[str, int], str]:
     """
     index: dict[tuple[str, int], str] = {}
     for existing in doc:
-        parsed = parse_metadata_key(str(existing))
+        key = str(existing)
+        parsed = parse_metadata_key(key)
         if parsed is None:
             continue
-        key = str(existing)
         if parsed in index:
             raise ValueError(
                 f"duplicate metadata keys {index[parsed]!r} and {key!r} "
