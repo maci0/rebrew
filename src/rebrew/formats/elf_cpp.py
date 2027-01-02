@@ -970,6 +970,9 @@ def extract_dwarf(binary_path: Path, *, is_arm: bool = False) -> DwarfInfo:
     )
 
 
+_DWARF_SMALL_OFFSET_LABELS = tuple(f"0x{offset:02x}" for offset in range(128))
+
+
 def emit_dwarf_header(dw: DwarfInfo, out_path: Path) -> int:
     """Write a C header containing all extracted DWARF struct layouts."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -980,11 +983,19 @@ def emit_dwarf_header(dw: DwarfInfo, out_path: Path) -> int:
         "#include <stdint.h>",
         "",
     ]
+    offsets = _DWARF_SMALL_OFFSET_LABELS
+    small_offset_limit = len(offsets)
     for st in dw.structs:
         lines.append(f"/* sizeof(struct {st.name}) == {st.byte_size} (0x{st.byte_size:x}) */")
         lines.append(f"struct {st.name} {{")
         for fld in st.fields:
-            offset = "?" if fld.offset is None else f"0x{fld.offset:02x}"
+            value = fld.offset
+            if value is None:
+                offset = "?"
+            elif 0 <= value < small_offset_limit:
+                offset = offsets[value]
+            else:
+                offset = f"0x{value:02x}"
             lines.append(f"    /* +{offset} */ {fld.type_str} {fld.name};")
         lines.append("};")
         lines.append("")
