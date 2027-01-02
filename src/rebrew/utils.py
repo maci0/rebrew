@@ -1642,10 +1642,11 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
                 starts = starts[valid]
                 ends = ends[valid]
                 del arr, valid
-                order = np.argsort(starts, kind="quicksort")
-                starts = starts[order]
-                ends = ends[order]
-                del order
+                if np.any(starts[1:] < starts[:-1]):
+                    order = np.argsort(starts, kind="quicksort")
+                    starts = starts[order]
+                    ends = ends[order]
+                    del order
                 np.maximum.accumulate(ends, out=ends)
                 span_total = int(ends[-1]) - int(starts[0])
                 # Reuse the private sorted starts for the uncovered gaps.

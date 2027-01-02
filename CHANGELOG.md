@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Coverage merging skips the NumPy sort when range starts are already ordered.
 - **Performance:** Catalog status counts track the highest-priority binding directly at shared addresses.
 - **Performance:** Catalog globals skip unbound declarations before sorting and use stored sizes without estimating their types.
 - **Performance:** Jump-table layout skips borrow-branch indexing when there are no indexed dispatches.
