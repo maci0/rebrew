@@ -37,7 +37,7 @@ lazy from rebrew.utils import (
     BYTES_PER_MIB as BYTES_PER_MIB,
 )
 lazy from rebrew.utils import (
-    cached_source_bytes,
+    cached_resolved_source_bytes,
     is_racy_stat,
     path_is_relative_to,
     read_json_text,
@@ -46,6 +46,7 @@ lazy from rebrew.utils import (
     sha256_file,
     xdg_cache_home,
 )
+lazy from rebrew.utils import cached_source_bytes as cached_source_bytes
 
 
 def _is_racy(mtime_ns: int) -> bool:
@@ -990,7 +991,7 @@ def _source_body(
     racy: bool | None = None,
     raw_key: tuple[str, int, int, int, int] | None = None,
 ) -> tuple[bytes, str]:
-    """``(bytes, sha256)`` for *path_str*, memoized per stat identity.
+    """``(bytes, sha256)`` for the resolved *path_str*, memoized per stat identity.
 
     *mtime_ns* and *size* are part of the key so an edit within the process
     invalidates the cached bytes without clearing the whole memo.  Size alone
@@ -1024,8 +1025,7 @@ def _source_body(
                 return hit
     # The annotation scan just read these bytes. Reuse them instead of a
     # second open. 2000 files: 21 ms → the hash alone.
-    path_obj = Path(path_str)
-    data = cached_source_bytes(path_obj, mtime_ns, size, ino, ctime_ns)
+    data = cached_resolved_source_bytes(path_str, mtime_ns, size, ino, ctime_ns)
     if data is None:
         if os.name == "posix" and Path.read_bytes is _REAL_PATH_READ_BYTES:
             fd = os.open(path_str, os.O_RDONLY)
@@ -1045,7 +1045,7 @@ def _source_body(
             finally:
                 os.close(fd)
         else:
-            data = path_obj.read_bytes()
+            data = Path(path_str).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if racy:
         # Fresh read above: never serve a prior hit blindly while racy.

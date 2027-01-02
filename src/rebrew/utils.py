@@ -3101,25 +3101,26 @@ def clear_source_text_memo() -> None:
 def cached_source_bytes(
     filepath: Path, mtime_ns: int, size: int, ino: int, ctime_ns: int
 ) -> bytes | None:
-    """File bytes just read by :func:`read_source_text`, or ``None``.
+    """File bytes just read by :func:`read_source_text`, or ``None``."""
+    return cached_resolved_source_bytes(str(resolved_path(filepath)), mtime_ns, size, ino, ctime_ns)
 
-    Keyed by the resolved path and the same stat identity as the text memo.
+
+def cached_resolved_source_bytes(
+    path: str, mtime_ns: int, size: int, ino: int, ctime_ns: int
+) -> bytes | None:
+    """Read memoized source bytes for a path the caller already resolved.
+
     A fresh *mtime_ns* may sit on a coarse stat tick, where the identity
-    hides an equal-size rewrite: refuse the memo bytes (and drop the entry)
-    so the caller re-reads instead of hashing a previous body.
+    hides an equal-size rewrite. Drop the entry so the caller re-reads.
     """
+    key = (path, mtime_ns, size, ino, ctime_ns)
     if is_racy_stat(mtime_ns):
-        resolved = resolved_path(filepath)
         with _SOURCE_TEXT_MEMO_LOCK:
-            _memo_drop((str(resolved), mtime_ns, size, ino, ctime_ns))
+            _memo_drop(key)
         return None
-    resolved = resolved_path(filepath)
-    # Same lock that publishes and drops ``_SOURCE_TEXT_MEMO``: a free-threaded
-    # interpreter may otherwise read the dict while another worker's store or
-    # eviction is mutating it.  The bytes object stays valid after the lock is
-    # released, so the caller keeps the copy it received.
+    # The immutable bytes remain valid after releasing the memo lock.
     with _SOURCE_TEXT_MEMO_LOCK:
-        hit = _SOURCE_TEXT_MEMO.get((str(resolved), mtime_ns, size, ino, ctime_ns))
+        hit = _SOURCE_TEXT_MEMO.get(key)
         return hit[2] if hit is not None else None
 
 
