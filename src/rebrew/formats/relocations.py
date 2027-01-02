@@ -4,7 +4,6 @@ from __future__ import annotations
 
 lazy import bisect
 lazy import io
-lazy from typing import Any
 
 lazy from rebrew.formats.binary_loader import lief
 lazy from rebrew.formats.binary_model import BinaryInfo, section_at_va
@@ -21,32 +20,29 @@ def relocation_spans(info: BinaryInfo) -> list[tuple[int, int]]:
     """
     if info.arch not in ("x86_32", "x86_64") or info.format not in ("pe", "elf"):
         raise NotImplementedError(f"relocation spans unavailable for {info.format}/{info.arch}")
-    spans = _pe_spans(info) if info.format == "pe" else _elf_spans(info)
+    is_pe = info.format == "pe"
+    spans = _pe_spans(info) if is_pe else _elf_spans(info)
     if len(spans) > _MAX_SPANS:
         raise ValueError("relocation span limit exceeded")
     data_len = len(info.data)
-    cached_sec: Any = None
-    cached_va = 0
-    cached_end = 0
+    cached_va = cached_end = 0
+    min_offset = max_end_offset = 0
     for address, width in spans:
         if width <= 0:
             raise ValueError("relocation extends outside file-backed image bytes")
-        if cached_sec is not None and cached_va <= address < cached_end:
-            section = cached_sec
-        else:
-            found = section_at_va(info, address)
-            if found is None:
+        if not cached_va <= address < cached_end:
+            section = section_at_va(info, address)
+            if section is None:
                 raise ValueError("relocation extends outside file-backed image bytes")
-            cached_sec = section = found
-            cached_va = found.va
-            cached_end = found.va + (found.size or found.raw_size)
+            cached_va = section.va
+            cached_end = cached_va + (section.size or section.raw_size)
+            min_offset = -section.file_offset
+            max_end_offset = min(section.raw_size, data_len - section.file_offset)
         offset = address - cached_va
-        if offset + width > section.raw_size:
+        if offset < min_offset or offset + width > max_end_offset:
             raise ValueError("relocation extends outside file-backed image bytes")
-        file_pos = section.file_offset + offset
-        if file_pos < 0 or file_pos + width > data_len:
-            raise ValueError("relocation extends outside file-backed image bytes")
-    return sorted(set(spans))
+    # PE sites are already unique by address.
+    return sorted(spans) if is_pe else sorted(set(spans))
 
 
 def spans_in_range(
