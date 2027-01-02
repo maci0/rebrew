@@ -466,7 +466,10 @@ def internal_far_calls(ne: NeImage) -> dict[tuple[int, int], tuple[int, int]]:
         chained: dict[int, tuple[int, int] | None] = {}
         # Track the first value at each word and kind. None marks two different
         # values: further chains through that word cannot add a new claim.
-        walked: dict[tuple[int, int], tuple[int, int] | None] = {}
+        walked_by_kind: dict[int, dict[int, tuple[int, int] | None]] = {
+            SOURCE_SELECTOR: {},
+            SOURCE_FAR_POINTER: {},
+        }
         for location, fixup in records:
             kind = fixup.address_type & 0xF
             if (
@@ -478,14 +481,14 @@ def internal_far_calls(ne: NeImage) -> dict[tuple[int, int], tuple[int, int]]:
                 continue
             field = 3 if kind == SOURCE_SELECTOR else 1
             values = (fixup.target, fixup.addend if kind == SOURCE_FAR_POINTER else 0)
+            walked = walked_by_kind[kind]
             for word in walk_fixup_chain(raw, location):
-                key = (kind, word)
-                previous = walked.get(key, ())
+                previous = walked.get(word, ())
                 done = previous is None or previous == values
                 if done and word != location:
                     break
                 if not done:
-                    walked[key] = None if previous else values
+                    walked[word] = None if previous else values
                 site = word - field
                 if site >= 0 and site + 5 <= len(raw) and raw[site] == FAR_CALL_OPCODE:
                     offset = u16(raw, site + 1) if kind == SOURCE_SELECTOR else fixup.addend

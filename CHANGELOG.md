@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** NE far-call analysis tracks visited offsets by relocation kind without constructing tuple keys for every word.
 - **Performance:** NE far-call analysis avoids per-word sets when recording visited chain values.
 - **Performance:** NE far-call analysis reads selector offsets without slicing the segment bytes.
 - **Performance:** NE relocation chain walkers compute the last readable word offset once per chain.
