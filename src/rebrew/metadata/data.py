@@ -13,9 +13,9 @@ from __future__ import annotations
 import logging
 import threading
 from typing import TYPE_CHECKING, Any
-lazy import bisect
 lazy import contextlib
 lazy import hashlib
+lazy import heapq
 lazy import os
 lazy import unicodedata
 lazy from collections.abc import Iterator
@@ -621,47 +621,45 @@ def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> li
             and row.get("storage_kind", "object") in {"object", "literal"}
         ):
             rows.append((module, va, row))
-    # Sorted by VA so each address bisects to its window; the old per-address
-    # scan was O(addresses * rows).
+    # Sweep in address order. The heap expires intervals by end address,
+    # while the active dict retains start order and the original order of ties.
     rows.sort(key=lambda entry: entry[1])
-    starts = [va for _module, va, _row in rows]
-    # ``prefix_end[i]`` is the furthest end among rows[0..i]. The backward walk
-    # from the bisect point stops once it drops below the probe end (no earlier
-    # row can contain the access); every overlapping alias still reports.
-    prefix_end: list[int] = []
-    furthest = 0
-    for _module, va, row in rows:
-        furthest = max(furthest, va + row["size"])
-        prefix_end.append(furthest)
-
-    def _owners_for(address: int) -> list[dict[str, Any]]:
-        owners: list[dict[str, Any]] = []
+    items: list[dict[str, Any]] = [{"address": f"{address:#x}"} for address in addresses]
+    expiry: list[tuple[int, int]] = []
+    active: dict[int, tuple[str, int, dict[str, Any]]] = {}
+    cursor = 0
+    for probe_index in sorted(range(len(addresses)), key=addresses.__getitem__):
+        address = addresses[probe_index]
         probe_end = address + width
-        idx = bisect.bisect_right(starts, address) - 1
-        while idx >= 0 and prefix_end[idx] >= probe_end:
-            module, va, row = rows[idx]
-            if va <= address and probe_end <= va + row["size"]:
-                owners.append(
-                    {
-                        "module": module,
-                        "name": row["name"],
-                        "address": f"{va:#x}",
-                        "size": row["size"],
-                        "offset": address - va,
-                        "type": row.get("type"),
-                        "storage_kind": row.get("storage_kind", "object"),
-                        "link_symbol": row.get("link_symbol"),
-                    }
-                )
-            idx -= 1
-        owners.reverse()
-        return owners
-
-    items = []
-    for address in addresses:
-        owners = _owners_for(address)
-        state = "ambiguous" if len(owners) > 1 else "resolved" if owners else "unresolved"
-        items.append({"address": f"{address:#x}", "state": state, "owners": owners})
+        while expiry and expiry[0][0] < probe_end:
+            _, expired = heapq.heappop(expiry)
+            del active[expired]
+        while cursor < len(rows):
+            module, va, row = rows[cursor]
+            if va > address:
+                break
+            end = va + row["size"]
+            if end >= probe_end:
+                active[cursor] = (module, va, row)
+                heapq.heappush(expiry, (end, cursor))
+            cursor += 1
+        owners = [
+            {
+                "module": module,
+                "name": row["name"],
+                "address": f"{va:#x}",
+                "size": row["size"],
+                "offset": address - va,
+                "type": row.get("type"),
+                "storage_kind": row.get("storage_kind", "object"),
+                "link_symbol": row.get("link_symbol"),
+            }
+            for module, va, row in active.values()
+        ]
+        items[probe_index]["state"] = (
+            "ambiguous" if len(owners) > 1 else "resolved" if owners else "unresolved"
+        )
+        items[probe_index]["owners"] = owners
     return items
 
 

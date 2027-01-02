@@ -642,3 +642,43 @@ class TestRecordMigratedDataMarkers:
                 ],
             )
         assert not (tmp_path / "rebrew-data.toml").exists()
+
+
+class TestDataAddressOwners:
+    def test_overlaps_keep_probe_and_owner_order(self, tmp_path: Path) -> None:
+        from rebrew.metadata.data import data_address_owners, save_data_metadata
+
+        save_data_metadata(
+            tmp_path,
+            {
+                ("GAME", 0x1000): {"name": "buffer", "size": 0x20},
+                ("GAME", 0x1004): {"name": "slot", "size": 8},
+                ("RUNTIME", 0x1004): {"name": "literal", "size": 4, "storage_kind": "literal"},
+                ("GAME", 0x1008): {"name": "alias", "size": 8, "storage_kind": "alias"},
+            },
+            expected_hash=None,
+        )
+        config = SimpleNamespace(
+            metadata_dir=tmp_path, module="GAME", target_name="game", target_modules=("GAME",)
+        )
+        probes = [0x101D, 0x1008, 0x1004, 0x1009, 0x101C, 0x1004]
+        result = data_address_owners(config, probes, width=4)
+
+        assert [item["address"] for item in result] == [f"{probe:#x}" for probe in probes]
+        assert [item["state"] for item in result] == [
+            "unresolved",
+            "ambiguous",
+            "ambiguous",
+            "resolved",
+            "resolved",
+            "ambiguous",
+        ]
+        assert [[owner["name"] for owner in item["owners"]] for item in result] == [
+            [],
+            ["buffer", "slot"],
+            ["buffer", "slot", "literal"],
+            ["buffer"],
+            ["buffer"],
+            ["buffer", "slot", "literal"],
+        ]
+        assert result[2]["owners"] is not result[5]["owners"]

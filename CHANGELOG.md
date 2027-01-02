@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** `rebrew data resolve` sweeps overlapping allocations once across a batch of address probes.
 - **Performance:** Bulk data metadata writes use the string encoder directly for TOML keys and scalar string fields.
 
 - **Performance:** CLI help renders directly without loading Typer's Rich formatter.
