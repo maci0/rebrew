@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Sorted inventory lookups reuse the matching cached rows without rechecking the inventory fingerprint.
 - **Performance:** Jump-table probes skip long x86 padding prefixes without a Python byte loop.
 - **Performance:** Coverage exports tally statuses as function rows are emitted.
 - **Performance:** Coverage cells reuse their column span and avoid repeated division at row boundaries.

@@ -757,7 +757,8 @@ def cached_sorted_function_vas(cfg: ProjectConfig) -> tuple[int, ...]:
         cached = _sorted_vas_cache.get(path)
         if cached is not None and cached[0] == fp:
             return cached[1]
-    funcs = cached_function_list(cfg)
+        listed = _function_list_cache.get(path)
+    funcs = listed[1] if listed is not None and listed[0] == fp else cached_function_list(cfg)
     sorted_vas = tuple(sorted(va for f in funcs if type(va := f.get("va")) is int))
     with _function_list_cache_lock:
         listed = _function_list_cache.get(path)
