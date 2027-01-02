@@ -32,8 +32,8 @@ lazy from rebrew.utils import (
     parse_int_literal,
     preset_module_key,
     sha256_file,
-    try_parse_int,
 )
+lazy from rebrew.utils import try_parse_int as try_parse_int
 
 # ---------------------------------------------------------------------------
 # Ghidra function loader
@@ -789,8 +789,11 @@ def parse_rizin_afl(text: str) -> list[tuple[int, int, str]]:
             continue
         # Bare int(..., 16) reads ``0x1_000``; strict parser refuses it and
         # a negative VA (``0x-1``) is not an address.
-        va = try_parse_int(p[0], base=16)
-        if va is None or va < 0:
+        try:
+            va = parse_int_literal(p[0], base=16)
+        except ValueError:
+            continue
+        if va < 0:
             continue
         # 4-column layout ``va offset size name``: p[2] size, p[3] name.  Test
         # for any parseable number so a 0x size still selects this branch;
