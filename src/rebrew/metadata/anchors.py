@@ -1208,17 +1208,25 @@ def _fast_c_function_anchors(source: str, pattern: Any) -> list[AddressAnchor] |
     operator_search = _OPERATOR_SEARCH
     fast_hdr_match = _FAST_C_HEADER_MATCH
     c_header_keywords = _C_HEADER_KEYWORDS
+    previous_decl_pos = previous_decl_line = 0
     for module, va, line, line_end in anchors_raw:
         if line_end >= n:
             return None
         p = line_end + 1
         target_line = line + 1
-        if p < n and source[p] in ws_or_slash:
+        # The first pass already ruled out anchors inside block comments, so
+        # a stacked anchor ends at a token boundary in the skipped span.
+        if p <= previous_decl_pos:
+            p = previous_decl_pos
+            target_line = previous_decl_line
+        elif p < n and source[p] in ws_or_slash:
             ws_m = ws_comment_match(source, p)
             if ws_m is not None and ws_m.end() > p:
                 end_p = ws_m.end()
                 target_line += count("\n", p, end_p)
                 p = end_p
+                previous_decl_pos = p
+                previous_decl_line = target_line
         if p >= n or (source[p] == "/" and p + 1 < n and source[p + 1] == "*"):
             return None
         cached_decl = decl_cache.get(target_line) if decl_cache is not None else None

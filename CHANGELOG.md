@@ -6,6 +6,7 @@
 - **Performance:** Catalog registry builds and single-entry lookups load the binary reader only when an image is available.
 - **Performance:** Standalone address-anchor scans defer loading the metadata stores.
 - **Performance:** Address-anchor scans reuse the portion of the source already checked for open block comments.
+- **Performance:** Stacked address anchors share one scan to their declaration.
 - **Performance:** Metadata indexes parse canonical eight-digit addresses without a regex match.
 - **Performance:** Metadata key lookups format a new address only when the index has no usable spelling, reusing the normalized module.
 
