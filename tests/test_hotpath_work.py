@@ -27,9 +27,9 @@ def _verify_base_discovery_within_budget(discoveries: int) -> bool:
     return discoveries <= _VERIFY_BASE_DISCOVERIES
 
 
-def _one_bound_read_per_range(reads: int, ranges: int) -> bool:
-    """True when merged_span_bytes asks min() once per input range."""
-    return reads == ranges
+def _clipping_work_within_budget(min_calls: int, max_calls: int) -> bool:
+    """True when scalar clipping only trims the merged union’s two edges."""
+    return min_calls == 0 and max_calls == 2
 
 
 class TestFlagWork:
@@ -222,28 +222,31 @@ class TestTextAndAccountingWork:
             "STUB": 1,
         }
 
-    def test_clipping_computes_one_upper_bound_per_input_without_mutation(
+    def test_clipping_trims_only_merged_edges_without_mutation(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        reads = []
+        min_calls = max_calls = 0
 
         def minimum(*values: int) -> int:
-            reads.append(1)
+            nonlocal min_calls
+            min_calls += 1
             return min(values)
 
+        def maximum(*values: int) -> int:
+            nonlocal max_calls
+            max_calls += 1
+            return max(values)
+
         monkeypatch.setattr(utils, "min", minimum, raising=False)
+        monkeypatch.setattr(utils, "max", maximum, raising=False)
         ranges = [(-5, 3), (2, 8), (7, 20), (5, 5)]
         assert utils.merged_span_bytes(ranges, (0, 10)) == 10
-        assert _one_bound_read_per_range(len(reads), len(ranges))
+        assert _clipping_work_within_budget(min_calls, max_calls)
         assert ranges == [(-5, 3), (2, 8), (7, 20), (5, 5)]
 
-    def test_planted_double_bound_reads_fail_the_budget(self) -> None:
-        # Planted slowdown: two min() calls per range must fail the same
-        # comparison the live gate uses. Without this, a weakened
-        # `reads <= 2 * ranges` still passes while each range is priced twice.
-        ranges = 4
-        assert _one_bound_read_per_range(ranges, ranges)
-        assert not _one_bound_read_per_range(2 * ranges, ranges)
+    def test_planted_per_range_clipping_fails_the_budget(self) -> None:
+        assert _clipping_work_within_budget(0, 2)
+        assert not _clipping_work_within_budget(4, 4)
 
 
 class TestRejectedPathCache:

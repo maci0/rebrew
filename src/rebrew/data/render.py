@@ -403,36 +403,7 @@ def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> li
         # keeps the raw sum of the declared type sizes.
         parsed_va = try_parse_int(sec.get("va", 0)) if sec else None
         sec_va = parsed_va if parsed_va is not None else 0
-        n_ranges = len(ranges)
-        if n_ranges == 0:
-            covered = 0
-        elif n_ranges >= 65_536:
-            covered = merged_span_bytes(ranges, (sec_va, size) if size else None)
-        else:
-            if size:
-                limit = sec_va + size
-                spans: list[tuple[int, int]] = []
-                spans_append = spans.append
-                for start, end in ranges:
-                    cs = max(sec_va, start)
-                    ce = min(limit, end)
-                    if ce > cs:
-                        spans_append((cs, ce))
-            else:
-                spans = [r for r in ranges if r[1] > r[0]]
-            if not spans:
-                covered = 0
-            else:
-                spans.sort()
-                current_start, current_end = spans[0]
-                total = 0
-                for start, end in spans[1:]:
-                    if start <= current_end:
-                        current_end = max(current_end, end)
-                    else:
-                        total += current_end - current_start
-                        current_start, current_end = start, end
-                covered = total + (current_end - current_start)
+        covered = merged_span_bytes(ranges, (sec_va, size) if size else None)
         out.append(
             {
                 "name": sec_name,

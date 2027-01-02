@@ -1660,27 +1660,35 @@ def merged_span_bytes(ranges: list[tuple[int, int]], section: tuple[int, int] | 
                 pass
     if section is not None:
         section_va, section_size = section
+        if section_size <= 0:
+            return 0
         limit = section_va + section_size
         spans = [
-            (clipped_start, clipped_end)
-            for start, end in ranges
-            if (clipped_end := min(end, limit)) > (clipped_start := max(start, section_va))
+            span
+            for span in ranges
+            if span[0] < span[1] and span[1] > section_va and span[0] < limit
         ]
     else:
-        spans = [r for r in ranges if r[1] > r[0]]
+        spans = [span for span in ranges if span[0] < span[1]]
     if not spans:
         return 0
     spans.sort()
     it = iter(spans)
     current_start, current_end = next(it)
+    first_start = current_start
     total = 0
     for start, end in it:
-        if start <= current_end:
-            current_end = max(current_end, end)
-        else:
+        if start > current_end:
             total += current_end - current_start
             current_start, current_end = start, end
-    return total + (current_end - current_start)
+        elif end > current_end:
+            current_end = end
+    total += current_end - current_start
+    if section is not None:
+        # Every retained span intersects the section, so only the outer
+        # edges of the merged union can extend past its bounds.
+        total -= max(0, section_va - first_start) + max(0, current_end - limit)
+    return total
 
 
 def available_cpus() -> int:
