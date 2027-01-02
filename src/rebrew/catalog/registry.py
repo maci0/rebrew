@@ -190,7 +190,6 @@ def lookup_registry_entry(
     ``r2_bogus_vas`` filters to the indexed inventory row alone.
     """
     from rebrew.catalog.loaders import cached_function_by_va
-    from rebrew.formats.binary_loader import iat_slot_vas
 
     func = cached_function_by_va(cfg).get(va)
     if func is None:
@@ -202,8 +201,11 @@ def lookup_registry_entry(
     if name_str.startswith("case."):
         return None
     path = bin_path if bin_path is not None else getattr(cfg, "target_binary", None)
-    if path is not None and Path(path).is_file() and va in iat_slot_vas(path):
-        return None
+    if path is not None and Path(path).is_file():
+        from rebrew.formats.binary_loader import iat_slot_vas
+
+        if va in iat_slot_vas(path):
+            return None
     r2_bogus = set(getattr(cfg, "r2_bogus_vas", []) or ())
     iat_thunks = frozenset(getattr(cfg, "iat_thunks", []) or ())
     exports: dict[int, str] = cfg.dll_exports or {}
