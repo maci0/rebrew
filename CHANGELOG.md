@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** One-hop dependency views find neighbours without building an adjacency index for the entire graph.
 - **Performance:** DOT dependency graphs reuse node IDs across direct and dispatch edges.
 - **Performance:** Binary dependency graphs reuse verified caller ranges across nearby references.
 - **Performance:** Dependency graphs reuse extern sets and order only the callees used by functions with sparse references.

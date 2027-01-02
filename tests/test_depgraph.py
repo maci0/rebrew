@@ -317,6 +317,18 @@ class TestFocusGraph:
         assert "B" in fn
         assert "C" in fn
 
+    def test_single_hop_retains_edges_between_neighbours(self) -> None:
+        nodes: dict[str, NodeInfo] = {
+            name: {"status": "RELOC", "va": i, "file": ""}
+            for i, name in enumerate(("A", "B", "C", "D"))
+        }
+        calls = [("A", "B"), ("B", "C"), ("C", "D")]
+        dispatch = [("C", "A"), ("D", "B")]
+        subgraph, call_edges, dispatch_edges = _focus_graph(nodes, calls, "A", 1, dispatch)
+        assert list(subgraph) == ["A", "B", "C"]
+        assert call_edges == [("A", "B"), ("B", "C")]
+        assert dispatch_edges == [("C", "A")]
+
     def test_focus_depth_0(self) -> None:
         nodes: dict[str, NodeInfo] = {
             "A": {"status": "RELOC", "va": 1, "file": "a.c"},

@@ -20,6 +20,8 @@ from typing import Any, Literal, TypedDict
 lazy import bisect
 lazy import contextlib
 lazy import operator
+lazy from collections import defaultdict
+lazy from itertools import chain
 lazy from pathlib import Path
 
 import typer
@@ -1019,7 +1021,6 @@ def _focus_graph(
 
     """
     dispatch_edges = dispatch_edges or []
-    all_edges = edges + dispatch_edges
 
     # Find focus node: exact name (key or symbol label), then (for
     # hex-looking input) VA match, then partial name; a placeholder name
@@ -1060,23 +1061,31 @@ def _focus_graph(
     if not focus_name:
         return {}, [], []
 
-    # Build undirected adjacency once so BFS is O(visited * avg_degree)
-    # instead of O(depth * |edges|); matters for large graphs / depth > 1.
-    adj: dict[str, set[str]] = {}
-    for a, b in all_edges:
-        adj.setdefault(a, set()).add(b)
-        adj.setdefault(b, set()).add(a)
-
     visited = {focus_name}
-    frontier = {focus_name}
-    for _ in range(depth):
-        next_frontier: set[str] = set()
-        for node in frontier:
-            for neighbour in adj.get(node, ()):
-                if neighbour not in visited:
-                    next_frontier.add(neighbour)
-                    visited.add(neighbour)
-        frontier = next_frontier
+    if depth == 1:
+        for a, b in chain(edges, dispatch_edges):
+            if a == focus_name:
+                visited.add(b)
+            elif b == focus_name:
+                visited.add(a)
+    elif depth > 1:
+        # Build adjacency once when traversal can reach multiple layers.
+        adj: dict[str, set[str]] = defaultdict(set)
+        for a, b in chain(edges, dispatch_edges):
+            adj[a].add(b)
+            adj[b].add(a)
+
+        frontier = visited.copy()
+        for _ in range(depth):
+            next_frontier: set[str] = set()
+            for node in frontier:
+                for neighbour in adj.get(node, ()):
+                    if neighbour not in visited:
+                        next_frontier.add(neighbour)
+                        visited.add(neighbour)
+            if not next_frontier:
+                break
+            frontier = next_frontier
 
     filtered_nodes = {k: v for k, v in nodes.items() if k in visited}
     filtered_edges = [(a, b) for a, b in edges if a in visited and b in visited]
