@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** Register normalization checks the first letter before trying register-name alternatives.
 - **Performance:** Register normalization uses a word boundary at the start of register names.
 - **Performance:** Instruction comparison passes operand text directly to the shared register normalizer.
 - **Performance:** Normalize standalone hexadecimal operands with one pattern match.

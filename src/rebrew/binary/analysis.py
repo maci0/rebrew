@@ -129,7 +129,7 @@ def is_function_opener(body: bytes) -> bool:
 # r8–r15, vector regs, MMX, x87 stack. ``st(i)`` ends on ``)``, which has no
 # ``\b`` before a comma, so only the leading boundary can use ``\b``.
 _REGISTER_RE = re.compile(
-    r"\b(?:"
+    r"(?=[abcdemrsxyz])\b(?:"  # Screen for the first letters in the alternatives below.
     r"r(?:ax|bx|cx|dx|si|di|bp|sp)|"
     r"r(?:8|9|1[0-5])(?:d|w|b)?|"
     r"[xyz]mm\d+|"
