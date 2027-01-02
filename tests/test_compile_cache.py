@@ -821,6 +821,19 @@ class TestIncludeFingerprint:
 
 
 class TestIncludePathResolution:
+    def test_nested_header_include_can_use_a_trigraph_splice(self, tmp_path: Path) -> None:
+        parent = tmp_path / "parent.h"
+        parent.write_text('??=incl??/\nude "leaf.h"\n', encoding="utf-8")
+        leaf = tmp_path / "leaf.h"
+        leaf.write_text("#define VALUE 1\n", encoding="utf-8")
+
+        paths, fallback, _, consistent = cache_module.scan_include_closure(
+            "#include <parent.h>\n", None, (str(tmp_path),)
+        )
+
+        assert paths == (str(leaf), str(parent))
+        assert consistent and not fallback
+
     def test_only_resolves_roots_needed_for_nested_searches(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

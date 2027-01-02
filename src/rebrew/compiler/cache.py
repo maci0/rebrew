@@ -3449,11 +3449,12 @@ def _scan_include_closure_impl(
                     if found_str in contents and contents[found_str] != raw:
                         consistent = False
                     contents[found_str] = raw
-                # Fast path for leaf headers: a header without the ASCII bytes
-                # ``include`` (and without ``\`` line-continuations) cannot
-                # carry any ``#include``/``#include_next`` directive.
+                # Apply the include scanner's guards before decoding large leaves.
+                # A splice can form the keyword through either a backslash or a trigraph.
                 header_specs: tuple[tuple[str, str], ...] | None = None
-                if b"include" not in raw and b"\\" not in raw:
+                if (b"include" not in raw and b"??" not in raw and b"\\" not in raw) or (
+                    b"#" not in raw and b"??=" not in raw and b"%:" not in raw
+                ):
                     header_specs = ()
                     scanned = False
                 else:
