@@ -99,7 +99,7 @@ static const uint32_t mock_data[] = {
     35, 43, 0x00095103,
     48, 0x0, 2, 31,
     53, 1,
-    58, 2,
+    58, 0xFFFFFFFEu,
     0,
 };
 
@@ -206,7 +206,7 @@ def test_library_extractors_and_emitters(synthetic_elf: Path, tmp_path: Path) ->
     assert [m.signature for m in qm.methods if m.kind == "signal"] == ["changed(int)"]
     assert [m.signature for m in qm.methods if m.kind == "slot"] == ["onReset()"]
     assert [(p.name, p.type_name) for p in qm.properties] == [("enabled", "bool")]
-    assert [(e.name, e.values) for e in qm.enums] == [("Mode", [("Fast", 1), ("Slow", 2)])]
+    assert [(e.name, e.values) for e in qm.enums] == [("Mode", [("Fast", 1), ("Slow", -2)])]
 
     hdr_dir = tmp_path / "headers"
     assert (

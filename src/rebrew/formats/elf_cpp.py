@@ -638,10 +638,9 @@ def extract_qt4_metaobjects(
             revision=rev,
         )
 
-        if ci_count <= 256 and ci_off > 0:
-            for i in range(ci_count):
-                k_idx = img.read_u32(data_va + (ci_off + 2 * i) * 4) or 0
-                v_idx = img.read_u32(data_va + (ci_off + 2 * i + 1) * 4) or 0
+        if 0 < ci_count <= 256 and ci_off > 0:
+            words = iter(img._read_u32_row(data_va + ci_off * 4, ci_count * 2))
+            for k_idx, v_idx in zip(words, words, strict=True):
                 info.classinfo.append(
                     (_qt4_str(img, stringdata_va, k_idx), _qt4_str(img, stringdata_va, v_idx))
                 )
@@ -678,16 +677,13 @@ def extract_qt4_metaobjects(
         if e_count <= 256 and e_off > 0:
             for i in range(e_count):
                 base = data_va + (e_off + 4 * i) * 4
-                nm_i = img.read_u32(base) or 0
-                flg = img.read_u32(base + 4) or 0
-                cnt = img.read_u32(base + 8) or 0
-                d_off = img.read_u32(base + 12) or 0
+                nm_i, flg, cnt, d_off = img._read_u32_row(base, 4)
                 vals: list[tuple[str, int]] = []
-                if cnt <= 512 and d_off > 0:
-                    for j in range(cnt):
-                        eb = data_va + (d_off + 2 * j) * 4
-                        ek_i = img.read_u32(eb) or 0
-                        ev = img.read_i32(eb + 4) or 0
+                if 0 < cnt <= 512 and d_off > 0:
+                    words = iter(img._read_u32_row(data_va + d_off * 4, cnt * 2))
+                    for ek_i, ev in zip(words, words, strict=True):
+                        if ev >= 1 << 31:
+                            ev -= 1 << 32
                         vals.append((_qt4_str(img, stringdata_va, ek_i), ev))
                 info.enums.append(
                     QtEnumMeta(name=_qt4_str(img, stringdata_va, nm_i), flags=flg, values=vals)
