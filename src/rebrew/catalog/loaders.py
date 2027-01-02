@@ -683,6 +683,12 @@ def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
         cached = _function_vas_cache.get(path)
         if cached is not None and cached[0] == fp:
             return cached[1]
+        by_va = _function_by_va_cache.get(path)
+        if by_va is not None and by_va[0] == fp:
+            vas = frozenset(by_va[1])
+            _function_vas_cache[path] = (fp, vas)
+            _bound_derived_caches_locked()
+            return vas
         list_cached = _function_list_cache.get(path)
         if list_cached is not None and list_cached[0] == fp:
             # type() rejects bool: isinstance(True, int) would admit JSON true as VA 1.
