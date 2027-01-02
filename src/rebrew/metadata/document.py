@@ -1190,6 +1190,11 @@ def nfc_module(module: str) -> str:
     return module if module.isascii() else unicodedata.normalize("NFC", module)
 
 
+def _format_qualified_key(module: str, va: int) -> str:
+    """Format an address with its already normalized module."""
+    return f"{module}.0x{va:08x}"
+
+
 def qualified_key(module: str | None, va: int) -> str:
     """Return the canonical TOML key for *(module, va)*. An empty module raises ValueError.
 
@@ -1202,9 +1207,8 @@ def qualified_key(module: str | None, va: int) -> str:
         'SERVER.0x01006364'
 
     """
-    va_hex = f"0x{va:08x}"
     if module:
-        return f"{nfc_module(module)}.{va_hex}"
+        return _format_qualified_key(nfc_module(module), va)
     raise ValueError("metadata identities require a non-empty target module")
 
 
@@ -1292,7 +1296,7 @@ def resolve_metadata_key(
     existing = index.get(want)
     if existing is not None and existing in doc:
         return existing
-    return qualified_key(module, va) if canonical is None else canonical
+    return _format_qualified_key(module, va) if canonical is None else canonical
 
 
 def delete_metadata_entries(
