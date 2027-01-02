@@ -505,21 +505,24 @@ def compare_file_bytes(reference: bytes | memoryview, built: bytes | memoryview)
         if np is not None:
             ref_arr = np.frombuffer(reference, dtype=np.uint8, count=size)
             built_arr = np.frombuffer(built, dtype=np.uint8, count=size)
-            matches = 0
-            for off in range(0, size, _COMPARE_FILE_CHUNK):
-                end = min(off + _COMPARE_FILE_CHUNK, size)
-                matches += int(np.count_nonzero(ref_arr[off:end] == built_arr[off:end]))
-            return matches, span
-        # No numpy: chunked big-int XOR so a huge image never materializes one
-        # giant int + bytes copy (same contract as ne_compare / fingerprints).
+        ref_view = memoryview(reference)
+        built_view = memoryview(built)
+        starts_with = built.startswith if isinstance(built, (bytes, bytearray)) else None
         matches = 0
         for off in range(0, size, _COMPARE_FILE_CHUNK):
             end = min(off + _COMPARE_FILE_CHUNK, size)
             width = end - off
-            xor = int.from_bytes(reference[off:end], "little") ^ int.from_bytes(
-                built[off:end], "little"
-            )
-            matches += xor.to_bytes(width, "little").count(0)
+            ref_chunk = ref_view[off:end]
+            if starts_with is not None and starts_with(ref_chunk, off):
+                matches += width
+            elif np is not None:
+                matches += int(np.count_nonzero(ref_arr[off:end] == built_arr[off:end]))
+            else:
+                # Bound copies in the big-int fallback when NumPy is unavailable.
+                xor = int.from_bytes(ref_chunk, "little") ^ int.from_bytes(
+                    built_view[off:end], "little"
+                )
+                matches += xor.to_bytes(width, "little").count(0)
         return matches, span
     # A byte matches where the XOR of the two images is zero: the big-integer XOR and
     # bytes.count run over whole words in C instead of one Python comparison per byte.

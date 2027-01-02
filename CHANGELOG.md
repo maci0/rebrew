@@ -1,4 +1,5 @@
 ## [Unreleased]
+- **Performance:** File similarity counts equal chunks directly before comparing differing chunks byte by byte.
 - **Performance:** Orphan scans check source anchors against the existing candidate sets without building a second address index.
 - **Performance:** Recommendations collect drift and unchecked data in one pass and reuse target visibility by module.
 - **Performance:** PDB export snapshots the target scope and reuses visibility decisions while collecting data symbols.

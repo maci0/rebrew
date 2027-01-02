@@ -3140,6 +3140,19 @@ class TestFileSimilarity:
             if want_typed[0]:
                 assert got != (want_typed[0] - 1, want_typed[1])
 
+    def test_equal_chunks_and_a_truncated_tail(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.status import collect
+        from rebrew.utils import numpy_module
+
+        monkeypatch.setattr(collect, "_COMPARE_FILE_NP_THRESHOLD", 1)
+        monkeypatch.setattr(collect, "_COMPARE_FILE_CHUNK", 4)
+        ref = b"abcdefghijklmn"
+        built = b"abcdefXhijkl"
+        for numpy in (None, numpy_module()):
+            monkeypatch.setattr(collect, "numpy_module", lambda numpy=numpy: numpy)
+            assert collect.compare_file_bytes(ref, built) == (11, 14)
+            assert collect.compare_file_bytes(built, ref) == (11, 14)
+
     def test_floor_pct_does_not_round_up(self) -> None:
         report = StatusReport(file_matched_bytes=2, file_total_bytes=6)
         assert report.file_similarity_pct == 33.3
