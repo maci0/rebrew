@@ -681,7 +681,12 @@ def _sanitize_identifier(text: str) -> str:
     as ``Sleep``.  The fold keeps the base letter of ``é``; the plain
     substitution below would delete it (``caf_``).
     """
-    folded = text if text.isascii() else ascii_fold_preserve_case(text)
+    if text.isascii():
+        if text.isidentifier():
+            return text
+        folded = text
+    else:
+        folded = ascii_fold_preserve_case(text)
     sanitized = folded.translate(_LABEL_TRANS)
     if not sanitized:
         return "sym"
